@@ -9,9 +9,10 @@
 
 import { deriveAssignments } from './derived';
 import { weekdayOf } from './plan';
-import { SHIFT_KIND_LABELS, type ShiftKind } from './shiftCode';
+import { SHIFT_KIND_LABELS, shiftCodeBase, type ShiftKind } from './shiftCode';
 import {
   SLOT_ORDER,
+  isDerivedTask,
   type AttendanceEntry,
   type Plan,
   type Slot,
@@ -46,6 +47,17 @@ export interface WeekRow {
    * null はその日に枠がない（休業日・対象外の曜日）。空文字は埋まらなかった枠。
    */
   readonly cells: readonly (readonly string[] | null)[];
+  /**
+   * cells と同じ並びで、その人のその日の勤務の記号（早・日・遅・看・日/F など）。
+   * 出勤の欄を置かないので、名前の横に付けて誰が何時に来るかを読めるようにする。
+   */
+  readonly codes: readonly (readonly string[] | null)[];
+}
+
+/** 勤務の記号と、その記号の勤務時間（「早 7:30〜16:30」）。 */
+export interface ShiftHours {
+  readonly code: string;
+  readonly hours: string;
 }
 
 /** 出勤の欄の1人ぶん。 */
@@ -71,6 +83,8 @@ export interface WeekSheet {
   /** 誰が何時から来るか。勤務区分ごとの行。 */
   readonly attendance: readonly AttendanceRow[];
   readonly rows: readonly WeekRow[];
+  /** その週の表に出てくる勤務の記号と時間。早く来る順。 */
+  readonly hours: readonly ShiftHours[];
   /** 列ごとの備考。月の外は null、書いていない日は空文字。 */
   readonly notes: readonly (string | null)[];
 }
@@ -114,6 +128,11 @@ const GROUP_LABELS: Partial<Record<AttendanceGroup, string>> = {
   // 勤務区分のフリー（F）は、業務の「午前フリー・午後フリー」と取り違えやすいので言い分ける。
   FREE: 'フリー勤務',
 };
+
+/** 名前の横に付ける勤務の記号。事業所の番号を落とした本体（「早」「日/F」など）。 */
+export function shiftLabel(code: string): string {
+  return shiftCodeBase(code);
+}
 
 /** 勤務時間を「7:30〜16:30」の形に。終業が無ければ始業だけ。 */
 export function formatHours(startTime: string, endTime: string): string {
@@ -169,8 +188,15 @@ export function buildWeeklySheets(
   assignments: readonly WeeklyAssignment[],
   notes: ReadonlyMap<number, string> = new Map(),
 ): WeekSheet[] {
-  // 朝の連絡帳・洗面・夕方清掃は、割り振りの結果からその場で起こす。
-  const all = [...assignments, ...deriveAssignments(plan, assignments)];
+  // 朝の連絡帳・洗面・フリー・夕方清掃は、割り振りの結果からその場で起こす。
+  // 古い結果に残っているそれらの割り当て（以前は割り振っていたフリーなど）は使わない。
+  const assigned = assignments.filter((a) => {
+    const task = plan.tasksById.get(a.taskId);
+    return !task || !isDerivedTask(task);
+  });
+  const all = [...assigned, ...deriveAssignments(plan, assigned)];
+  const entryOf = (day: number, staffId: string): AttendanceEntry | undefined =>
+    (plan.attendance.get(day) ?? []).find((e) => e.staffId === staffId);
   const byCell = new Map<string, WeeklyAssignment[]>();
   for (const a of all) {
     const key = `${a.taskId}#${a.day}`;
@@ -179,26 +205,51 @@ export function buildWeeklySheets(
 
   const taskIds = orderedTaskIds(plan, all);
 
-  return weekColumns(plan.year, plan.month).map((columns) => ({
-    columns,
-    attendance: buildAttendanceRows(plan, columns),
-    rows: taskIds.map((taskId) => {
+  return weekColumns(plan.year, plan.month).map((columns) => {
+    const seatsOf = (taskId: string, day: number | null): WeeklyAssignment[] | null => {
+      if (day === null) return null;
+      const seats = byCell.get(`${taskId}#${day}`);
+      return seats ? [...seats].sort((a, b) => a.index - b.index) : null;
+    };
+    const rows = taskIds.map((taskId) => {
       const task = plan.tasksById.get(taskId);
       return {
         taskId,
         name: task?.name ?? taskId,
         slot: task?.slot ?? 'PM',
         derive: task?.derive ?? '',
-        cells: columns.map((column) => {
-          if (column.day === null) return null;
-          const seats = byCell.get(`${taskId}#${column.day}`);
-          if (!seats) return null;
-          return [...seats]
-            .sort((a, b) => a.index - b.index)
-            .map((a) => (a.staffId ? plan.staffNames.get(a.staffId) ?? a.staffId : ''));
-        }),
+        cells: columns.map((column) => seatsOf(taskId, column.day)
+          ?.map((a) => (a.staffId ? plan.staffNames.get(a.staffId) ?? a.staffId : '')) ?? null),
+        codes: columns.map((column) => seatsOf(taskId, column.day)
+          ?.map((a) => (a.staffId && column.day !== null ? shiftLabel(entryOf(column.day, a.staffId)?.code ?? '') : '')) ?? null),
       };
-    }),
-    notes: columns.map((column) => (column.day === null ? null : notes.get(column.day) ?? '')),
-  }));
+    });
+
+    // 表に出てくる人の勤務の記号と時間を、見出しの下に一覧で出す。
+    const hours = new Map<string, { hours: string; start: string }>();
+    for (const column of columns) {
+      if (column.day === null) continue;
+      for (const a of all) {
+        if (a.day !== column.day || !a.staffId) continue;
+        const entry = entryOf(column.day, a.staffId);
+        if (!entry || !entry.startTime) continue;
+        const code = shiftLabel(entry.code);
+        if (!hours.has(code)) hours.set(code, { hours: formatHours(entry.startTime, entry.endTime), start: entry.startTime });
+      }
+    }
+    const minutes = (time: string): number => {
+      const [h, m] = time.split(':').map(Number);
+      return (h ?? 0) * 60 + (m ?? 0);
+    };
+
+    return {
+      columns,
+      attendance: buildAttendanceRows(plan, columns),
+      rows,
+      hours: [...hours.entries()]
+        .sort((a, b) => minutes(a[1].start) - minutes(b[1].start) || (a[0] < b[0] ? -1 : 1))
+        .map(([code, value]) => ({ code, hours: value.hours })),
+      notes: columns.map((column) => (column.day === null ? null : notes.get(column.day) ?? '')),
+    };
+  });
 }

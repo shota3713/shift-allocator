@@ -40,6 +40,17 @@
 }
 .weekly-sheet__title { font-size: var(--text-lead); }
 .weekly-sheet__range { color: var(--ink-soft); font-size: var(--text-small); }
+/* 勤務の記号ごとの時間。名前の横の記号（早・日…）はここで引く。 */
+.weekly-sheet__hours {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15em 1em;
+  margin: 0 0 var(--step-3);
+  font-size: var(--text-small);
+}
+.weekly-sheet__hours-label { font-weight: 700; color: var(--ink-soft); }
+.weekly-sheet__hours-item { white-space: nowrap; font-family: var(--font-figure); }
+.weekly-sheet__hours-item b { font-family: var(--font-ui); color: var(--accent); }
 
 .weekly-scroll {
   overflow-x: auto;
@@ -115,40 +126,8 @@ thead .weekly-table__task { background: var(--surface-sunken); }
 /* 何人いても横に詰める。名前の途中では折り返さず、名前と名前の間で折り返す。 */
 .weekly-table__name { display: inline-block; max-width: 100%; }
 .weekly-table__name:not(:last-child)::after { content: '・'; color: var(--ink-faint); font-weight: 400; }
-
-/* 出勤の欄。区分ごとに色を敷き、行の左に色の帯を立てる。 */
-.weekly-attend > .weekly-table__task { box-shadow: inset 4px 0 0 var(--kind, var(--kind-day)); padding-left: calc(var(--step-2) + 4px); }
-.weekly-attend > td:not(.weekly-table__none),
-.weekly-attend > .weekly-table__task { background: var(--kind-wash, var(--kind-day-wash)); }
-.weekly-attend > .weekly-table__task { color: var(--kind, var(--kind-day)); }
-.weekly-attend--EARLY { --kind: var(--kind-early); --kind-wash: var(--kind-early-wash); }
-.weekly-attend--DAY { --kind: var(--kind-day); --kind-wash: var(--kind-day-wash); }
-.weekly-attend--LATE { --kind: var(--kind-late); --kind-wash: var(--kind-late-wash); }
-.weekly-attend--NURSE { --kind: var(--kind-nurse); --kind-wash: var(--kind-nurse-wash); }
-.weekly-attend--AM_ONLY,
-.weekly-attend--PM_ONLY { --kind: var(--kind-half); --kind-wash: var(--kind-half-wash); }
-.weekly-attend--FREE,
-.weekly-attend--ABSENT { --kind: var(--kind-free); --kind-wash: var(--kind-free-wash); }
-.weekly-attend--SS_HELP { --kind: var(--kind-ss); --kind-wash: var(--kind-ss-wash); }
-.weekly-attend + .weekly-attend > * { border-top: 1.5px solid var(--kind, var(--rule)); }
-
-.weekly-attend__time {
-  font-family: var(--font-figure);
-  font-weight: 700;
-  color: var(--kind, var(--ink-soft));
-  margin-left: 0.35em;
-  /* 時刻の途中では折り返さない。名前と時刻の間でだけ折り返す。 */
-  white-space: nowrap;
-}
-.weekly-attend__tag {
-  margin-left: 0.3em;
-  padding: 0 0.3em;
-  border: 1px solid currentColor;
-  border-radius: 3px;
-  color: var(--caution);
-}
-.weekly-attend__entry--absent { text-decoration: line-through; color: var(--ink-faint); }
-.weekly-attend__entry--guest { font-weight: 700; }
+/* 名前の横の勤務の記号。名前より少し小さく、色を変えて名前と見分ける。 */
+.weekly-table__code { margin-left: 0.25em; font-size: 0.85em; font-weight: 700; color: var(--accent); }
 
 .weekly-table__notes > * { background: var(--accent-wash); }
 .weekly-table__notes .weekly-table__none { background: var(--surface-sunken); }
@@ -181,7 +160,7 @@ thead .weekly-table__task { background: var(--surface-sunken); }
   .topbar, .no-print { display: none !important; }
   /* app.css の .view の下の余白が残ると、最後の週のあとに白紙が1枚出る。 */
   main.view { max-width: none; padding: 0; margin: 0; }
-  .view--wide > * { padding-inline: 0; }
+  main.view--wide > * { padding-inline: 0; }
 
   .weekly-sheet {
     break-after: page;
@@ -192,6 +171,10 @@ thead .weekly-table__task { background: var(--surface-sunken); }
   }
   .weekly-sheet:last-of-type { break-after: auto; }
   .weekly-sheet__head { margin-bottom: var(--print-head-gap); height: var(--print-head); flex-wrap: nowrap; }
+  .weekly-sheet__hours { font-size: var(--print-hours-font); line-height: var(--print-hours-lh); margin: 0 0 var(--print-head-gap); color: #000; gap: 0 1em; }
+  .weekly-sheet__hours-label { color: #000; }
+  .weekly-sheet__hours-item b { color: #000; }
+  .weekly-table__code { color: #333; }
   .weekly-sheet__title { font-size: 13pt; }
   .weekly-sheet__range { font-size: 10pt; color: #000; }
 
@@ -216,14 +199,13 @@ thead .weekly-table__task { background: var(--surface-sunken); }
   .weekly-table__slot { color: #000; }
   .weekly-table__none { background: #f2f2f2; }
   .weekly-task:nth-child(even) > td:not(.weekly-table__none) { background: #f7f7f7; }
-  .weekly-attend + .weekly-attend > * { border-top-width: 1pt; }
 
   .weekly-table__notes > * { background: #fff; }
   .weekly-table__notes .weekly-table__none { background: #f2f2f2; }
   .weekly-note { padding: var(--print-pad) !important; }
   .weekly-note__input { display: none; }
   /* 備考は書き足せるように、空でも2行ぶんの高さを取る。 */
-  .weekly-note__print { display: block; white-space: pre-wrap; min-height: calc(2em * var(--print-lh)); }
+  .weekly-note__print { display: block; white-space: pre-wrap; min-height: calc(var(--print-note-lines) * 1em * var(--print-lh)); }
 
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

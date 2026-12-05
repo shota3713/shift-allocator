@@ -16,8 +16,6 @@ import { buildPlan } from '../../core/plan';
 import { isStale, staleRun } from '../../core/stale';
 import {
   buildWeeklySheets,
-  formatHours,
-  type AttendanceCell,
   type WeekRow,
   type WeekSheet,
 } from '../../core/weekly';
@@ -27,9 +25,12 @@ import {
   EDGE_MM,
   HEAD_GAP_MM,
   HEAD_MM,
+  HOURS_LINE,
+  HOURS_PT,
   LINE_HEIGHT,
   PAD_X_EM,
   PAD_Y_EM,
+  NOTE_LINES,
   isClosedColumn,
   printLayout,
 } from './weeklyPrint';
@@ -167,6 +168,9 @@ function renderSheet(
     `--print-edge:${EDGE_MM}mm`,
     `--print-head:${HEAD_MM}mm`,
     `--print-head-gap:${HEAD_GAP_MM}mm`,
+    `--print-hours-font:${HOURS_PT}pt`,
+    `--print-hours-lh:${HOURS_LINE}`,
+    `--print-note-lines:${NOTE_LINES}`,
   ].join(';');
   const mm = (value: number): string => `--print-w:${value.toFixed(2)}mm`;
 
@@ -174,6 +178,12 @@ function renderSheet(
     el('header', { class: 'weekly-sheet__head' },
       el('h2', { class: 'weekly-sheet__title', text: `${monthLabel} 業務割り振り` }),
       el('span', { class: 'weekly-sheet__range', text: `第${page}週 ${range}（${page}/${pages}）` })),
+    sheet.hours.length > 0
+      ? el('p', { class: 'weekly-sheet__hours' },
+        el('span', { class: 'weekly-sheet__hours-label', text: '勤務時間' }),
+        ...sheet.hours.map((h) => el('span', { class: 'weekly-sheet__hours-item' },
+          el('b', { text: h.code }), ` ${h.hours}`)))
+      : null,
     el('div', { class: 'weekly-scroll' },
       el('table', { class: 'weekly-table' },
         el('colgroup', {},
@@ -190,7 +200,6 @@ function renderSheet(
               class: `weekly-table__day weekly-table__day--${column.weekday}`,
               text: column.day === null ? '' : `${column.day}（${WEEKDAY_LABELS[column.weekday]}）`,
             })))),
-        renderAttendance(sheet),
         ...renderTaskGroups(sheet),
         el('tbody', { class: 'weekly-group weekly-group--notes' },
           el('tr', { class: 'weekly-table__notes' },
@@ -207,30 +216,6 @@ function slotHeader(label: string, rows: number): HTMLElement {
   return el('th', { class: 'weekly-table__slot', scope: 'rowgroup', rowspan: rows, text: label });
 }
 
-/** 出勤の欄。区分ごとに1行、色と区切り線で分ける。 */
-function renderAttendance(sheet: WeekSheet): HTMLElement | null {
-  if (sheet.attendance.length === 0) return null;
-  return el('tbody', { class: 'weekly-group weekly-group--attend' },
-    ...sheet.attendance.map((row, i) => el('tr', { class: `weekly-attend weekly-attend--${row.kind}` },
-      i === 0 ? slotHeader('出勤', sheet.attendance.length) : null,
-      el('th', { class: 'weekly-table__task', scope: 'row', text: row.label }),
-      ...row.cells.map((cell) => renderAttendCell(cell)))));
-}
-
-function renderAttendCell(cell: readonly AttendanceCell[] | null): HTMLElement {
-  if (cell === null) return el('td', { class: 'weekly-table__none' });
-  return el('td', {},
-    ...cell.map((entry) => el('div', {
-      class: `weekly-attend__entry weekly-attend__entry--${entry.status}`,
-    },
-      entry.name,
-      entry.startTime
-        ? el('span', { class: 'weekly-attend__time', text: formatHours(entry.startTime, entry.endTime) })
-        : null,
-      entry.status === 'added' ? el('span', { class: 'weekly-attend__tag', text: '追加' }) : null,
-      entry.status === 'changed' ? el('span', { class: 'weekly-attend__tag', text: '変更' }) : null)));
-}
-
 /** 業務を時間帯ごとの塊にする。塊の間は太い線、業務の間は線と地の色で分ける。 */
 function renderTaskGroups(sheet: WeekSheet): HTMLElement[] {
   const groups: WeekRow[][] = [];
@@ -243,20 +228,23 @@ function renderTaskGroups(sheet: WeekSheet): HTMLElement[] {
     ...rows.map((row, i) => el('tr', { class: 'weekly-task' },
       i === 0 ? slotHeader(SLOT_LABELS[row.slot], rows.length) : null,
       el('th', { class: 'weekly-table__task', scope: 'row', text: row.name }),
-      ...row.cells.map((names) => renderCell(names))))));
+      ...row.cells.map((names, i) => renderCell(names, row.codes[i] ?? null))))));
 }
 
 /**
  * 業務の欄。何人いても「・」で区切って横に詰める。1人1行で積むと表が縦に伸びて、
  * 1枚に収めるために字が小さくなる。名前の途中では折り返さない。
  */
-function renderCell(names: readonly string[] | null): HTMLElement {
+function renderCell(names: readonly string[] | null, codes: readonly string[] | null): HTMLElement {
   if (names === null) return el('td', { class: 'weekly-table__none' });
   return el('td', {},
-    ...names.map((name) => el('span', {
-      class: name ? 'weekly-table__name' : 'weekly-table__name weekly-table__name--empty',
-      text: name || '空き',
-    })));
+    ...names.map((name, i) => {
+      const code = codes?.[i] ?? '';
+      return el('span', { class: name ? 'weekly-table__name' : 'weekly-table__name weekly-table__name--empty' },
+        name || '空き',
+        // 勤務の記号（早・日・遅・看…）。時間は表の上の「勤務時間」で引く。
+        name && code ? el('span', { class: 'weekly-table__code', text: code }) : null);
+    }));
 }
 
 /**
@@ -273,7 +261,7 @@ function renderNote(
   const printed = el('div', { class: 'weekly-note__print', text: text ?? '' });
   const input = el('textarea', {
     class: 'weekly-note__input',
-    rows: 2,
+    rows: NOTE_LINES,
     'aria-label': `${day}日の備考`,
     oninput: (event: Event) => {
       printed.textContent = (event.currentTarget as HTMLTextAreaElement).value;

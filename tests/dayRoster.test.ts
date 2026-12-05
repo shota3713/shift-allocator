@@ -269,16 +269,80 @@ describe('午前フリー・午後フリー', () => {
     }
   });
 
-  test('人が余った日だけ立てて、午前と午後は別の人にする', () => {
-    const { plan, assignments } = withCare(6);
-    expect(countOn(plan.slots, 'FREE_AM')).toBe(1);
-    for (const day of [1, 2, 3]) {
-      const am = assignments.find((a) => a.day === day && a.taskId === 'FREE_AM')?.staffId;
-      const pm = assignments.find((a) => a.day === day && a.taskId === 'FREE_PM')?.staffId;
-      expect(am).toBeTruthy();
-      expect(pm).toBeTruthy();
-      expect(am).not.toBe(pm);
+  test('午前・午後に業務の無い人は全員フリーに入る。フリー勤務の人も入る', () => {
+    const db = databaseWith({
+      period,
+      staff: [
+        staff('n1', '看護一', NURSE),
+        ...Array.from({ length: 7 }, (_, i) => staff(`c${i}`, `介護${i}`, CARE)),
+        staff('f1', 'フリー一', CARE),
+      ],
+      tasks,
+      days: [1],
+      codes: { f1: { 1: 'F' } },
+    });
+    const { plan, assignments } = run(db);
+    expect(countOn(plan.slots, 'FREE_AM')).toBe(0);
+
+    const derived = deriveAssignments(plan, assignments);
+    const busyAm = new Set(assignments
+      .filter((a) => a.day === 1 && a.staffId && plan.tasksById.get(a.taskId)?.slot === SLOT.AM)
+      .map((a) => a.staffId));
+    const freeAm = derived.filter((a) => a.day === 1 && a.taskId === 'FREE_AM').map((a) => a.staffId);
+    const everyone = ['n1', ...Array.from({ length: 7 }, (_, i) => `c${i}`)];
+    expect(freeAm.sort()).toEqual([...everyone.filter((id) => !busyAm.has(id)), 'f1'].sort());
+    // 午後は業務が無いので全員。
+    const freePm = derived.filter((a) => a.day === 1 && a.taskId === 'FREE_PM').map((a) => a.staffId);
+    expect(freePm.sort()).toEqual([...everyone, 'f1'].sort());
+  });
+});
+
+describe('朝の受け入れ', () => {
+  const NURSE = '看護職員';
+  const morning = defaultTasks([CARE]).filter((t) =>
+    t.slot === SLOT.MORNING || ['RENRAKU', 'REC_LEAD', 'TAISO'].includes(t.taskId));
+
+  test('看護師が2人来ていれば、連絡帳係より先にバイタルを2人で埋める', () => {
+    const db = databaseWith({
+      period,
+      staff: [
+        staff('n1', '看護一', NURSE),
+        staff('n2', '看護二', NURSE),
+        ...Array.from({ length: 5 }, (_, i) => staff(`c${i}`, `介護${i}`, CARE)),
+      ],
+      tasks: morning,
+      days: [1, 2, 3, 4, 5],
+    });
+    const { assignments } = run(db);
+    for (const day of [1, 2, 3, 4, 5]) {
+      const bp = assignments.filter((a) => a.day === day && a.taskId === 'MORNING_VITAL').map((a) => a.staffId);
+      expect(bp.sort()).toEqual(['n1', 'n2']);
     }
+  });
+
+  test('看護師が1人の日はバイタルを1人にする', () => {
+    const db = databaseWith({
+      period,
+      staff: [staff('n1', '看護一', NURSE), ...Array.from({ length: 5 }, (_, i) => staff(`c${i}`, `介護${i}`, CARE))],
+      tasks: morning,
+      days: [1],
+    });
+    const { assignments } = run(db);
+    expect(assignments.filter((a) => a.taskId === 'MORNING_VITAL').map((a) => a.staffId)).toEqual(['n1']);
+  });
+
+  test('フリー勤務の人も洗面に入る', () => {
+    const db = databaseWith({
+      period,
+      staff: [staff('n1', '看護一', NURSE), ...Array.from({ length: 4 }, (_, i) => staff(`c${i}`, `介護${i}`, CARE))],
+      tasks: morning,
+      days: [1],
+      codes: { c3: { 1: 'F' } },
+    });
+    const { plan, assignments } = run(db);
+    const wash = deriveAssignments(plan, assignments)
+      .filter((a) => a.taskId === 'MORNING_WASH').map((a) => a.staffId);
+    expect(wash).toContain('c3');
   });
 });
 

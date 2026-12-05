@@ -195,7 +195,7 @@ function normalizeShiftType(type: ShiftType): ShiftType {
 }
 
 function isTaskDerive(value: unknown): value is TaskDerive {
-  return value === '' || value === 'rest' || value === 'fixed'
+  return value === '' || value === 'rest' || value === 'free' || value === 'fixed'
     || (typeof value === 'string' && value.startsWith('follow:'));
 }
 
@@ -237,6 +237,7 @@ function normalizeTask(task: Task): Task {
     derive: builtIn ? builtIn.derive : isTaskDerive(task.derive) ? task.derive : '',
     fixedStaffId: typeof task.fixedStaffId === 'string' ? task.fixedStaffId : '',
     shareWhenShort: builtIn ? builtIn.shareWhenShort : task.shareWhenShort === true,
+    fillWhenCapable: builtIn ? builtIn.fillWhenCapable === true : task.fillWhenCapable === true,
   };
 }
 

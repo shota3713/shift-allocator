@@ -148,6 +148,7 @@ function normalizeTaskForPlan(t: Task): Task {
     derive: t.derive ?? '',
     fixedStaffId: t.fixedStaffId ?? '',
     shareWhenShort: t.shareWhenShort === true,
+    fillWhenCapable: t.fillWhenCapable === true,
   };
 }
 
@@ -318,8 +319,10 @@ export function buildPlan(db: Database, periodKey: string): Plan {
 
   // ほかから決まる業務（洗面など）も、担当できる人を持っておく。「残り全員」に
   // ドライバーのような担当しない職種の人を混ぜないため。
+  // フリー勤務の人（現場の業務は持たない）も洗面には入るので、来ている人全員で作る。
+  const attendingIds = [...new Set([...attendance.values()].flat().map((entry) => entry.staffId))];
   const capable = buildCapableMap(
-    staffIds.map((staffId) => ({ staffId, job: staffJob.get(staffId) ?? '' })),
+    [...new Set([...staffIds, ...attendingIds])].map((staffId) => ({ staffId, job: staffJob.get(staffId) ?? '' })),
     [...tasks, ...derivedTasks],
     db.skills,
   );
@@ -329,7 +332,8 @@ export function buildPlan(db: Database, periodKey: string): Plan {
   // 同列に扱われ、看護職員が先に介助へ取られて看護師枠が埋まらなくなる。
   const eligibleCount = new Map<string, number>();
   for (const task of tasks) {
-    eligibleCount.set(task.taskId, capable.get(task.taskId)?.size ?? 0);
+    const members = capable.get(task.taskId) ?? new Set<string>();
+    eligibleCount.set(task.taskId, staffIds.filter((id) => members.has(id)).length);
   }
 
   const slots: SlotRequest[] = [];
@@ -345,7 +349,12 @@ export function buildPlan(db: Database, periodKey: string): Plan {
       const headcounts = fitHeadcounts(inSlot, here, capable);
 
       for (const task of inSlot) {
-        const need = headcounts.get(task.taskId) ?? task.headcount;
+        let need = headcounts.get(task.taskId) ?? task.headcount;
+        if (task.fillWhenCapable) {
+          // 担当できる人が来ている人数まで。足りない日でも最低人数の枠は立てて「空き」で知らせる。
+          const able = here.filter((staffId) => capable.get(task.taskId)?.has(staffId)).length;
+          need = Math.min(need, Math.max(task.minHeadcount, able));
+        }
         for (let i = 0; i < need; i += 1) {
           slots.push({
             day,

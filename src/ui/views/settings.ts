@@ -126,6 +126,7 @@ export function renderSettings(root: HTMLElement, ctx: Ctx): void {
 /** ほかの結果から決まる業務の説明。人数や担当できる人の代わりに出す。 */
 function deriveSummary(task: Task, ctx: Ctx): string {
   if (task.derive === 'rest') return `${SLOT_LABELS[task.slot]} / 残りの人全員`;
+  if (task.derive === 'free') return `${SLOT_LABELS[task.slot]} / 業務の無い人全員`;
   if (task.derive === 'fixed') {
     const person = ctx.db.staff.find((s) => s.staffId === task.fixedStaffId);
     return `${SLOT_LABELS[task.slot]} / 担当 ${person ? displayNameOf(person) : '未設定'}`;

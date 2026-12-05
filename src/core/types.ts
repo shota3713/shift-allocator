@@ -105,6 +105,7 @@ export interface Task {
    * 割り振りの計算に乗せず、ほかの結果から決まる業務。空文字なら通常の業務。
    *   'follow:<taskId>' その日その業務の1人目と同じ人（朝の連絡帳 = その日の連絡帳係）
    *   'rest'            その時間帯に現場にいて、何も持っていない人全員（洗面）
+   *   'free'            その時間帯に何も持っていない人全員。担当できる人の設定は見ない（午前・午後フリー）
    *   'fixed'           fixedStaffId の人が出勤した日に、その人（夕方清掃）
    */
   readonly derive: TaskDerive;
@@ -116,9 +117,15 @@ export interface Task {
    * avoidWith の業務の人には乗せない。
    */
   readonly shareWhenShort: boolean;
+  /**
+   * 担当できる人が来ていれば、最低人数を超えても headcount まで必ず埋める（バイタルは
+   * 看護師2人）。ほかの業務より先に当てるので、看護師が連絡帳などに取られない。
+   * 担当できる人が足りない日だけ、来ている人数まで減らす。
+   */
+  readonly fillWhenCapable?: boolean;
 }
 
-export type TaskDerive = '' | 'rest' | 'fixed' | `follow:${string}`;
+export type TaskDerive = '' | 'rest' | 'free' | 'fixed' | `follow:${string}`;
 
 export function isDerivedTask(task: Pick<Task, 'derive'>): boolean {
   return task.derive !== '';
@@ -128,8 +135,11 @@ export function isDerivedTask(task: Pick<Task, 'derive'>): boolean {
  * 最低人数を超える枠か（手作業の2人目・リハの2人目・フリー）。
  * 人が足りなければ立てない枠なので、ほかの業務の決まった枠より後に当てる。
  */
-export function isSpareSeat(task: Pick<Task, 'minHeadcount'> | undefined, index: number): boolean {
-  return task !== undefined && index >= task.minHeadcount;
+export function isSpareSeat(
+  task: Pick<Task, 'minHeadcount' | 'fillWhenCapable'> | undefined,
+  index: number,
+): boolean {
+  return task !== undefined && !task.fillWhenCapable && index >= task.minHeadcount;
 }
 
 export const RULE_TYPE = {

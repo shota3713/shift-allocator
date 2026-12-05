@@ -6,7 +6,7 @@
  * ずれを名指しで出す（割り振りの画面と週ごとの表の両方で使う）。
  */
 
-import { isSpareSeat, type Plan } from './types';
+import { isDerivedTask, isSpareSeat, type Plan } from './types';
 
 export interface StaleReport {
   /** いまの設定では枠があるのに、結果に入っていない業務の名前。 */
@@ -42,7 +42,14 @@ export function staleRun(plan: Plan, run: { readonly assignments: readonly Saved
   const missing = [...new Set(plan.slots
     .filter((s) => (spare(s) ? !tasksInRun.has(s.taskId) : !inRun.has(key(s))))
     .map((s) => s.taskId))];
-  const extra = [...new Set(run.assignments.filter((a) => !planned.has(key(a))).map((a) => a.taskId))];
+  // ほかの結果から決まる業務（フリーなど）の古い割り当ては、表を作るときに捨てるので数えない。
+  const derived = (taskId: string): boolean => {
+    const task = plan.tasksById.get(taskId);
+    return task !== undefined && isDerivedTask(task);
+  };
+  const extra = [...new Set(run.assignments
+    .filter((a) => !planned.has(key(a)) && !derived(a.taskId))
+    .map((a) => a.taskId))];
   const away = [...new Set(run.assignments
     .filter((a) => a.staffId && !(plan.workingByDay.get(a.day) ?? []).includes(a.staffId))
     .map((a) => `${a.day}日 ${plan.staffNames.get(a.staffId) ?? a.staffId}`))];

@@ -90,6 +90,18 @@ export function isDriveCode(code: string): boolean {
   return shiftCodeBase(code).split('/').some((token) => classify(token.trim()) === 'drive');
 }
 
+/**
+ * 午前・午後それぞれが「フリー」（F）か。清掃・送迎・SSヘルプのフリーは含めない。
+ * フリーの人も洗面や午前・午後フリーに入るので、その判定に使う。
+ */
+export function freeHalves(code: string): { readonly am: boolean; readonly pm: boolean } {
+  if (isShortStayCode(code)) return { am: false, pm: false };
+  const halves = shiftCodeBase(code).split('/');
+  const amToken = (halves[0] ?? '').trim();
+  const pmToken = (halves.length > 1 ? halves[1] ?? '' : amToken).trim();
+  return { am: classify(amToken) === 'free', pm: classify(pmToken) === 'free' };
+}
+
 /** 事業所コードを落とした本体を返す。 */
 export function shiftCodeBase(code: string): string {
   return normalizeText(code).replace(SITE_SUFFIX, '');

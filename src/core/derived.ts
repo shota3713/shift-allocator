@@ -11,7 +11,8 @@
 
 import { taskAppliesTo } from './assign';
 import { presentStaff, weekdayOf } from './plan';
-import type { Plan, Task } from './types';
+import { freeHalves } from './shiftCode';
+import { SLOT, type Plan, type Slot, type Task } from './types';
 
 export interface SeatAssignment {
   readonly day: number;
@@ -44,6 +45,22 @@ function fixedSeats(task: Task, day: number, plan: Plan): string[] {
   return here ? [task.fixedStaffId] : [];
 }
 
+/**
+ * その時間帯がフリー（F）の人。業務は割り振らないが、洗面や午前・午後フリーには入る。
+ * 1日フリーの人も、日/F の午後も。昼と夕方には入れない。
+ */
+function freeStaff(day: number, slot: Slot, plan: Plan): string[] {
+  const half = slot === SLOT.MORNING || slot === SLOT.AM ? 'am' : slot === SLOT.PM ? 'pm' : null;
+  if (!half) return [];
+  return (plan.attendance.get(day) ?? [])
+    .filter((entry) => entry.status !== 'absent' && !entry.driver && freeHalves(entry.code)[half])
+    .map((entry) => entry.staffId);
+}
+
+/**
+ * その時間帯にいて、まだ何も持っていない人全員。
+ * 'rest'（洗面）は担当できる人だけ、'free'（午前・午後フリー）は誰でも入る。
+ */
 function restSeats(
   task: Task,
   day: number,
@@ -53,8 +70,13 @@ function restSeats(
   const busy = new Set(taken
     .filter((a) => a.day === day && a.staffId && plan.tasksById.get(a.taskId)?.slot === task.slot)
     .map((a) => a.staffId));
-  return presentStaff(plan.workingByDay.get(day) ?? [], day, task.slot, plan.presence)
-    .filter((staffId) => !busy.has(staffId) && plan.capable.get(task.taskId)?.has(staffId) === true);
+  const here = [
+    ...presentStaff(plan.workingByDay.get(day) ?? [], day, task.slot, plan.presence),
+    ...freeStaff(day, task.slot, plan),
+  ];
+  return [...new Set(here)]
+    .filter((staffId) => !busy.has(staffId))
+    .filter((staffId) => task.derive === 'free' || plan.capable.get(task.taskId)?.has(staffId) === true);
 }
 
 export function deriveAssignments(plan: Plan, assignments: readonly SeatAssignment[]): SeatAssignment[] {
@@ -64,8 +86,8 @@ export function deriveAssignments(plan: Plan, assignments: readonly SeatAssignme
   };
 
   // 「残り全員」は、ほかの決まり方の人が出そろってから数える。
-  const rest = plan.derivedTasks.filter((t) => t.derive === 'rest');
-  const others = plan.derivedTasks.filter((t) => t.derive !== 'rest');
+  const rest = plan.derivedTasks.filter((t) => t.derive === 'rest' || t.derive === 'free');
+  const others = plan.derivedTasks.filter((t) => t.derive !== 'rest' && t.derive !== 'free');
 
   for (const day of businessDays(plan)) {
     const weekday = weekdayOf(plan.year, plan.month, day);

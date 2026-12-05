@@ -40,6 +40,7 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
       avoidWith?: readonly string[];
       derive?: TaskDerive;
       shareWhenShort?: boolean;
+      fillWhenCapable?: boolean;
       note?: string;
     } = {},
   ): Task => ({
@@ -60,6 +61,7 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
     derive: options.derive ?? '',
     fixedStaffId: '',
     shareWhenShort: options.shareWhenShort ?? false,
+    fillWhenCapable: options.fillWhenCapable ?? false,
   });
 
   return [
@@ -73,11 +75,14 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
     }),
     row('MORNING_WASH', '洗面', SLOT.MORNING, 1, 1, careAndNurse, {
       derive: 'rest',
-      note: '朝にいて、食事・飲み物・連絡帳・バイタルを持たない人全員が入ります',
+      note: '朝にいて、食事・飲み物・連絡帳・バイタルを持たない人全員が入ります（フリー勤務の人も入ります）',
     }),
+    // バイタルは看護師2人。看護師が連絡帳係になると朝は朝の連絡帳に取られるので、
+    // ほかの業務より先に看護師を当てる（fillWhenCapable）。
     row('MORNING_VITAL', 'BP（バイタル）', SLOT.MORNING, 2, 2, [nurse], {
       minHeadcount: 1,
-      note: '看護師が1人しか来ていない日は1人にします',
+      fillWhenCapable: true,
+      note: '看護師が2人以上来ている日は2人、1人しか来ていない日は1人にします',
     }),
     // 午前は 風呂3（リーダー1＋2）・リハ2・看護1 の計6人。
     // 5人しかいない日はリハを1人に落として 風呂3・リハ1・看護1 にする。
@@ -88,11 +93,10 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
     row('NURSE_AM', '看護師', SLOT.AM, 2, 1, [nurse]),
     row('BATH', '入浴担当', SLOT.AM, 3, 2, care),
     row('BATH_LEAD', '入浴リーダー', SLOT.AM, 4, 1, care, { exclusiveGroup: lead }),
-    // フリーは、ほかの業務が埋まって人が余った日だけ立てる。午前と午後は別の人にする。
-    row('FREE_AM', '午前フリー', SLOT.AM, 1, 1, care, {
-      minHeadcount: 0,
-      exclusiveGroup: 'FREE',
-      note: 'ほかの業務が埋まって人が余った日だけ立てます。午後フリーとは別の人にします',
+    // フリーは割り振らない。午前に業務の無い人が全員ここに並ぶ（フリー勤務の人も）。
+    row('FREE_AM', '午前フリー', SLOT.AM, 1, 1, [], {
+      derive: 'free',
+      note: '午前に業務の無い人が全員入ります（フリー勤務の人も入ります）',
     }),
     // 昼は看護師が優先。早番は最後。上の順の人が出払ってから下へ降りる。
     row('NOON', '昼担当', SLOT.NOON, 2, 3, careAndNurse, {
@@ -120,10 +124,9 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
       avoidWith: ['RENRAKU', 'REC_LEAD'],
       note: '午後に人が少ない日は1人に減らします。1人も入れない日は、連絡帳・レク以外の午後の業務の人が兼任します',
     }),
-    row('FREE_PM', '午後フリー', SLOT.PM, 1, 1, care, {
-      minHeadcount: 0,
-      exclusiveGroup: 'FREE',
-      note: 'ほかの業務が埋まって人が余った日だけ立てます。午前フリーとは別の人にします',
+    row('FREE_PM', '午後フリー', SLOT.PM, 1, 1, [], {
+      derive: 'free',
+      note: '午後に業務の無い人が全員入ります（日/F の人やフリー勤務の人も入ります）',
     }),
     row('EVENING_CLEAN', '夕方清掃', SLOT.EVENING, 1, 1, [], {
       derive: 'fixed',
