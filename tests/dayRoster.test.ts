@@ -335,7 +335,7 @@ describe('週ごとの表', () => {
 });
 
 describe('ドライバー', () => {
-  test('職種がドライバーの人も送迎の区分の人も、出勤の欄で別の行にまとめる', () => {
+  test('職種がドライバーの人も送迎の区分の人も、業務割り振り表には出さない', () => {
     const db = databaseWith({
       period,
       staff: [staff('a', '甲', CARE), staff('d1', '運転一', 'ドライバー'), staff('d2', '運転二', CARE)],
@@ -346,9 +346,11 @@ describe('ドライバー', () => {
     const plan = buildPlan(db, period);
     const sheet = buildWeeklySheets(plan, [])[0];
 
-    expect(sheet?.attendance.map((r) => r.label)).toEqual(['日勤', 'ドライバー']);
-    const drivers = sheet?.attendance.find((r) => r.kind === 'DRIVER')?.cells[1]?.map((c) => c.name);
-    expect(drivers).toEqual(['運転一', '運転二']);
+    // 送迎の担当は別に決めているので、紙の上では介助の人だけを見せる。
+    expect(sheet?.attendance.map((r) => r.label)).toEqual(['日勤']);
+    expect(sheet?.attendance[0]?.cells[1]?.map((c) => c.name)).toEqual(['甲']);
+    // 当日の配置（画面）には残す。
+    expect(plan.attendance.get(1)?.filter((e) => e.driver).map((e) => e.name)).toEqual(['運転一', '運転二']);
   });
   test('洗面（残り全員）にはドライバーなど担当できない職種の人を入れない', () => {
     const tasks = defaultTasks([CARE]).filter((t) => ['MORNING_MEAL', 'MORNING_WASH'].includes(t.taskId));

@@ -121,12 +121,10 @@ thead .weekly-table__task { background: var(--surface-sunken); }
 .weekly-attend--FREE,
 .weekly-attend--ABSENT { --kind: var(--kind-free); --kind-wash: var(--kind-free-wash); }
 .weekly-attend--SS_HELP { --kind: var(--kind-ss); --kind-wash: var(--kind-ss-wash); }
-.weekly-attend--DRIVER { --kind: var(--kind-drive); --kind-wash: var(--kind-drive-wash); }
 .weekly-attend + .weekly-attend > * { border-top: 1.5px solid var(--kind, var(--rule)); }
 
 .weekly-attend__time {
   font-family: var(--font-figure);
-  font-size: 0.9em;
   font-weight: 700;
   color: var(--kind, var(--ink-soft));
   margin-left: 0.35em;
@@ -138,7 +136,6 @@ thead .weekly-table__task { background: var(--surface-sunken); }
   padding: 0 0.3em;
   border: 1px solid currentColor;
   border-radius: 3px;
-  font-size: 0.8em;
   color: var(--caution);
 }
 .weekly-attend__entry--absent { text-decoration: line-through; color: var(--ink-faint); }
@@ -209,7 +206,8 @@ thead .weekly-table__task { background: var(--surface-sunken); }
   .weekly-group > tr:first-child > * { border-top-width: 1.5pt; }
   .weekly-table__task { position: static; background: #fff; border-right-width: 1.5pt !important; }
   thead .weekly-table__task { background: #eee; }
-  .weekly-table__slot { font-size: 0.75em; color: #000; }
+  /* 紙では本文より小さい字を使わない。縮めると A4 で読めなくなる。 */
+  .weekly-table__slot { font-size: 1em; color: #000; }
   .weekly-table__none { background: #f2f2f2; }
   .weekly-task:nth-child(even) > td:not(.weekly-table__none) { background: #f7f7f7; }
 

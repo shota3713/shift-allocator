@@ -121,16 +121,25 @@ export function formatHours(startTime: string, endTime: string): string {
   return startTime;
 }
 
+/**
+ * 業務割り振り表の出勤の欄に載せる人。ドライバーは送迎の担当を別に決めていて
+ * 業務も持たないので、紙には出さない（行が増えるぶん字が小さくなって見にくい）。
+ * 当日の配置の画面には残す。
+ */
+function sheetAttendance(plan: Plan, day: number): AttendanceEntry[] {
+  return (plan.attendance.get(day) ?? []).filter((entry) => !entry.driver);
+}
+
 /** その週に1人でもいる区分だけ行にする。空の行が並ぶと紙が足りなくなる。 */
 function buildAttendanceRows(plan: Plan, columns: readonly WeekColumn[]): AttendanceRow[] {
-  const inWeek = columns.flatMap((c) => (c.day === null ? [] : plan.attendance.get(c.day) ?? []));
+  const inWeek = columns.flatMap((c) => (c.day === null ? [] : sheetAttendance(plan, c.day)));
   const kinds = new Set(inWeek.map(attendanceGroup));
   return ATTENDANCE_ORDER.filter((kind) => kinds.has(kind)).map((kind) => ({
     kind,
     label: GROUP_LABELS[kind] ?? SHIFT_KIND_LABELS[kind as ShiftKind],
     cells: columns.map((column) => {
       if (column.day === null) return null;
-      return (plan.attendance.get(column.day) ?? [])
+      return sheetAttendance(plan, column.day)
         .filter((entry) => attendanceGroup(entry) === kind)
         .map((entry) => ({
           name: entry.name,
