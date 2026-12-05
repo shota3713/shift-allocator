@@ -161,7 +161,7 @@ function withFollowConflicts(tasks: readonly Task[], derived: readonly Task[]): 
   return tasks.map((task) => {
     const followed = derived
       .filter((d) => d.slot === task.slot && d.derive.startsWith('follow:'))
-      .map((d) => d.derive.slice('follow:'.length))
+      .flatMap((d) => d.derive.slice('follow:'.length).split(',').map((id) => id.trim()))
       .filter((id) => id !== task.taskId && !task.avoidWith.includes(id));
     return followed.length === 0 ? task : { ...task, avoidWith: [...task.avoidWith, ...followed] };
   });

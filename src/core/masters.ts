@@ -109,20 +109,20 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
     }),
     row('REC_LEAD', 'レクリーダー', SLOT.PM, 4, 1, care, { exclusiveGroup: lead }),
     // 体操は短いので、午後に空いている人がいなければ掛け持ちにする。
-    // ただし連絡帳とレクリーダーの人には乗せない。
+    // ただし連絡帳とレクリーダーの人には乗せない。体操の人はそのままPMリハも持つ。
     row('TAISO', '体操', SLOT.PM, 2, 1, care, {
       allowSameSlot: true,
       avoidWith: ['RENRAKU', 'REC_LEAD'],
-      note: '空いている人が優先。いなければ連絡帳・レク以外の人が兼任します',
+      note: '空いている人が優先。いなければ連絡帳・レク以外の人が兼任します。体操の人がPMリハも持ちます',
     }),
-    row('REHA_PM', 'PMリハ', SLOT.PM, 3, 1, care),
-    // 手作業は空きにしない。人が少ない日は1人に減らし、それでも入れる人がいない日は
-    // 連絡帳・レク以外の午後の業務の人が掛け持ちで入る。
+    row('REHA_PM', 'PMリハ', SLOT.PM, 3, 1, care, {
+      derive: 'follow:TAISO',
+      note: 'その日の体操の人が入ります',
+    }),
+    // 手作業はその日のレクリーダーと連絡帳係の2人が持つ。
     row('HANDWORK', '手作業', SLOT.PM, 2, 2, care, {
-      minHeadcount: 1,
-      shareWhenShort: true,
-      avoidWith: ['RENRAKU', 'REC_LEAD'],
-      note: '午後に人が少ない日は1人に減らします。1人も入れない日は、連絡帳・レク以外の午後の業務の人が兼任します',
+      derive: 'follow:REC_LEAD,RENRAKU',
+      note: 'その日のレクリーダーと連絡帳の人が入ります',
     }),
     row('FREE_PM', '午後フリー', SLOT.PM, 1, 1, [], {
       derive: 'free',

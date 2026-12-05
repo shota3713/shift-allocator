@@ -15,7 +15,6 @@ import { buildPlan } from '../src/core/plan';
 import { guestStaffId } from '../src/core/roster';
 import { PRESENCE, SHIFT_KIND, readShiftCode } from '../src/core/shiftCode';
 import { DEFAULT_SETTINGS, SLOT, type Task } from '../src/core/types';
-import { staleRun } from '../src/core/stale';
 import { buildWeeklySheets, formatHours } from '../src/core/weekly';
 import { importBackup, setRosterChange, type Database } from '../src/store/db';
 import { EARLY, databaseWith, staff, task } from './helpers';
@@ -235,7 +234,7 @@ describe('午前フリー・午後フリー', () => {
     // 看護師はバイタルで朝が埋まり、朝の連絡帳と重なるので午後の連絡帳を持てない。
     // 人数だけ見れば午後の3枠は埋まるが、実際には連絡帳を介護職員で埋めるとフリーの人が残らない。
     const picked = defaultTasks([CARE]).filter((t) =>
-      ['MORNING_VITAL', 'MORNING_RENRAKU', 'RENRAKU', 'FREE_PM', 'REHA_PM'].includes(t.taskId));
+      ['MORNING_VITAL', 'MORNING_RENRAKU', 'RENRAKU', 'REC_LEAD', 'FREE_PM'].includes(t.taskId));
     const db = databaseWith({
       period,
       staff: [staff('n1', '看護一', NURSE), staff('c0', '介護0', CARE), staff('c1', '介護1', CARE)],
@@ -245,7 +244,7 @@ describe('午前フリー・午後フリー', () => {
     const { assignments } = run(db);
 
     expect(assignments.find((a) => a.taskId === 'RENRAKU')?.staffId).toMatch(/^c/);
-    expect(assignments.find((a) => a.taskId === 'REHA_PM')?.staffId).toMatch(/^c/);
+    expect(assignments.find((a) => a.taskId === 'REC_LEAD')?.staffId).toMatch(/^c/);
     expect(assignments.filter((a) => a.taskId === 'FREE_PM')).toEqual([]);
   });
 
@@ -431,42 +430,29 @@ describe('ドライバー', () => {
   });
 });
 
-describe('手作業を空きにしない', () => {
-  const NURSE = '看護職員';
+describe('手作業とPMリハ', () => {
   const pick = (ids: readonly string[]): Task[] => defaultTasks([CARE]).filter((t) => ids.includes(t.taskId));
 
-  test('2人目に入れる人がいなければ、その日は1人にして空きを出さない', () => {
-    // 看護師はバイタルで連絡帳を持てず、手作業もできない。人数だけ見れば3枠埋まるが実際は2枠。
+  test('手作業はその日のレクリーダーと連絡帳の人、PMリハは体操の人', () => {
     const db = databaseWith({
       period,
-      staff: [staff('n1', '看護一', NURSE), staff('c0', '介護0', CARE), staff('c1', '介護1', CARE)],
-      tasks: pick(['MORNING_VITAL', 'MORNING_RENRAKU', 'RENRAKU', 'HANDWORK']),
-      days: [1],
+      staff: ['c0', 'c1', 'c2', 'c3', 'c4'].map((id) => staff(id, id, CARE)),
+      tasks: pick(['RENRAKU', 'REC_LEAD', 'TAISO', 'REHA_PM', 'HANDWORK', 'FREE_PM']),
+      days: [1, 2, 3],
     });
     const { plan, assignments } = run(db);
-    const handwork = assignments.filter((a) => a.taskId === 'HANDWORK');
+    expect(assignments.filter((a) => a.taskId === 'HANDWORK' || a.taskId === 'REHA_PM')).toEqual([]);
 
-    expect(handwork).toHaveLength(1);
-    expect(handwork[0]?.staffId).toMatch(/^c/);
-    expect(assignments.filter((a) => !a.staffId)).toEqual([]);
-    // 減らした枠は「設定と合っていない」とは言わない。
-    expect(staleRun(plan, { assignments }).missing).toEqual([]);
-  });
-
-  test('1人も入れない日は、連絡帳・レク以外の午後の業務の人が掛け持ちで入る', () => {
-    const db = databaseWith({
-      period,
-      staff: ['c0', 'c1', 'c2'].map((id) => staff(id, id, CARE)),
-      tasks: pick(['RENRAKU', 'REC_LEAD', 'REHA_PM', 'HANDWORK']),
-      days: [1],
-    });
-    const { assignments } = run(db);
-    const of = (taskId: string) => assignments.find((a) => a.taskId === taskId)?.staffId;
-
-    expect(assignments.filter((a) => !a.staffId)).toEqual([]);
-    expect(of('HANDWORK')).toBe(of('REHA_PM'));
-    expect(of('HANDWORK')).not.toBe(of('RENRAKU'));
-    expect(of('HANDWORK')).not.toBe(of('REC_LEAD'));
+    const derived = deriveAssignments(plan, assignments);
+    for (const day of [1, 2, 3]) {
+      const of = (taskId: string) => [...assignments, ...derived]
+        .filter((a) => a.day === day && a.taskId === taskId).map((a) => a.staffId);
+      expect(of('HANDWORK')).toEqual([...of('REC_LEAD'), ...of('RENRAKU')]);
+      expect(of('REHA_PM')).toEqual(of('TAISO'));
+      // 午後フリーには、手作業・PMリハ・体操などを持たない人だけ。
+      const busy = new Set([...of('RENRAKU'), ...of('REC_LEAD'), ...of('TAISO')]);
+      expect(of('FREE_PM').some((id) => busy.has(id))).toBe(false);
+    }
   });
 });
 

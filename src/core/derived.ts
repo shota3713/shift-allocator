@@ -25,13 +25,23 @@ function businessDays(plan: Plan): number[] {
   return [...plan.workingByDay.keys()].sort((a, b) => a - b);
 }
 
+/** 'follow:A,B' の元の業務。 */
+export function followSources(task: Pick<Task, 'derive'>): string[] {
+  if (!task.derive.startsWith('follow:')) return [];
+  return task.derive.slice('follow:'.length).split(',').map((id) => id.trim()).filter(Boolean);
+}
+
 function followSeats(task: Task, day: number, assignments: readonly SeatAssignment[], plan: Plan): string[] {
-  const source = task.derive.slice('follow:'.length);
-  if (!plan.tasksById.has(source)) return [];
-  const first = assignments
-    .filter((a) => a.day === day && a.taskId === source)
-    .sort((a, b) => a.index - b.index)[0];
-  return [first?.staffId ?? ''];
+  return followSources(task)
+    .filter((source) => plan.tasksById.has(source))
+    .map((source) => {
+      const first = assignments
+        .filter((a) => a.day === day && a.taskId === source)
+        .sort((a, b) => a.index - b.index)[0];
+      return first?.staffId ?? '';
+    })
+    // 元の業務がその日に無ければ（曜日の対象外など）、その人ぶんは出さない。
+    .filter((staffId, _, all) => staffId !== '' || all.length === 1);
 }
 
 /**

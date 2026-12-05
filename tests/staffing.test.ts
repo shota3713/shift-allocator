@@ -113,28 +113,11 @@ describe('体操の掛け持ち', () => {
   });
 });
 
-describe('手作業', () => {
-  it('標準の業務に午後2人で入っている', () => {
-    const handwork = defaultTasks(CARE_JOBS).find((t) => t.taskId === 'HANDWORK');
-    expect(handwork?.slot).toBe(SLOT.PM);
-    expect(handwork?.headcount).toBe(2);
-    // 午後が薄い日は1人に落ちる。空欄で残すより1人でも立てる。
-    expect(handwork?.minHeadcount).toBe(1);
-  });
-
-  it('PMリハの人は手作業に入らない', () => {
-    const PM = defaultTasks(CARE_JOBS).filter((t) => t.slot === SLOT.PM);
-    const team = Array.from({ length: 8 }, (_, i) => staff(`c${i}`, `介護${i}`, '介護職員'));
-    const plan = buildPlan(
-      databaseWith({ period: '2026-09', staff: team, tasks: PM, days: DAYS }),
-      '2026-09',
-    );
-    const result = runAssignment(plan, DEFAULT_SETTINGS, DEFAULT_SEED);
-    const reha = result.assignments.find((a) => a.day === 1 && a.taskId === 'REHA_PM');
-    const handwork = result.assignments
-      .filter((a) => a.day === 1 && a.taskId === 'HANDWORK')
-      .map((a) => a.staffId);
-    expect(handwork).not.toContain(reha?.staffId);
+describe('手作業とPMリハ', () => {
+  it('手作業はレクリーダーと連絡帳の人、PMリハは体操の人が入る', () => {
+    const tasks = defaultTasks(CARE_JOBS);
+    expect(tasks.find((t) => t.taskId === 'HANDWORK')?.derive).toBe('follow:REC_LEAD,RENRAKU');
+    expect(tasks.find((t) => t.taskId === 'REHA_PM')?.derive).toBe('follow:TAISO');
   });
 });
 

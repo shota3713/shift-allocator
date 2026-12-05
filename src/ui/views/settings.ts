@@ -131,8 +131,9 @@ function deriveSummary(task: Task, ctx: Ctx): string {
     const person = ctx.db.staff.find((s) => s.staffId === task.fixedStaffId);
     return `${SLOT_LABELS[task.slot]} / 担当 ${person ? displayNameOf(person) : '未設定'}`;
   }
-  const source = ctx.db.tasks.find((t) => `follow:${t.taskId}` === task.derive);
-  return `${SLOT_LABELS[task.slot]} / ${source?.name ?? '元の業務'}の人`;
+  const sources = task.derive.slice('follow:'.length).split(',')
+    .map((id) => ctx.db.tasks.find((t) => t.taskId === id.trim())?.name ?? '元の業務');
+  return `${SLOT_LABELS[task.slot]} / ${sources.join('・')}の人`;
 }
 
 function renderTaskRow(task: Task, ctx: Ctx): HTMLElement {
