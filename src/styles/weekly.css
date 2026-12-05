@@ -60,7 +60,11 @@
   font-size: var(--text-small);
   line-height: 1.25;
 }
-.weekly-table__col-task { width: 8.5rem; }
+.weekly-table { --slot-w: 2.75rem; }
+.weekly-table__col-slot { width: var(--slot-w); }
+.weekly-table__col-task { width: 7.5rem; }
+/* 休みの日（出勤も業務も無い日）は細くして、ほかの日に幅を回す。 */
+.weekly-table__col-closed { width: 4.5rem; }
 .weekly-table th,
 .weekly-table td {
   border: 1px solid var(--rule);
@@ -80,19 +84,24 @@
 .weekly-table__task {
   font-weight: 700;
   position: sticky;
-  left: 0;
+  left: var(--slot-w);
   z-index: 1;
   background: var(--surface);
   border-right: 2px solid var(--rule-group) !important;
 }
 thead .weekly-table__task { background: var(--surface-sunken); }
+/* 時間帯（出勤・朝・午前…）。塊の左に1つだけ置く。 */
 .weekly-table__slot {
-  display: block;
-  font-size: var(--text-micro);
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  text-align: center !important;
   color: var(--accent);
 }
+/* 「業務」「備考」の見出しは時間帯と業務の2列にまたがる。 */
+.weekly-table__slot.weekly-table__task { left: 0; color: inherit; }
 .weekly-table__day--sat { color: oklch(45% 0.12 255); }
 .weekly-table__day--sun { color: var(--blocked); }
 
@@ -103,9 +112,9 @@ thead .weekly-table__task { background: var(--surface-sunken); }
 
 .weekly-table__none { background: var(--surface-sunken); }
 .weekly-table__name--empty { color: var(--blocked); font-weight: 700; }
-.weekly-table__rest { line-height: 1.25; }
-.weekly-table__rest .weekly-table__name { display: inline; }
-.weekly-table__rest .weekly-table__name + .weekly-table__name::before { content: '・'; color: var(--ink-faint); }
+/* 何人いても横に詰める。名前の途中では折り返さず、名前と名前の間で折り返す。 */
+.weekly-table__name { display: inline-block; max-width: 100%; }
+.weekly-table__name:not(:last-child)::after { content: '・'; color: var(--ink-faint); font-weight: 400; }
 
 /* 出勤の欄。区分ごとに色を敷き、行の左に色の帯を立てる。 */
 .weekly-attend > .weekly-table__task { box-shadow: inset 4px 0 0 var(--kind, var(--kind-day)); padding-left: calc(var(--step-2) + 4px); }
@@ -162,26 +171,27 @@ thead .weekly-table__task { background: var(--surface-sunken); }
 @media print {
   /*
    * 用紙の大きさは weekly.ts が @page で差し込む。ページの余白は 0 にして
-   * （ブラウザがそこにアドレスや日付を刷るため）、白い縁 8mm はシートの内側で取る。
-   * --page-h は縁を除いた高さ（A4横 210mm / A3横 297mm から上下 8mm ずつ）。
+   * （ブラウザがそこにアドレスや日付を刷るため）、白い縁はシートの内側で取る。
+   *
+   * 字の大きさ・行送り・余白・列の幅は、1週が1枚に収まるように weeklyPrint.ts が
+   * 週ごとに決めて変数（--print-*）で渡す。ここに数字を書くと見積もりとずれて、
+   * 2枚目にはみ出したり、余白が余って字が小さいままになる。
    */
-  .weekly-sheets--A4 { --page-h: 194mm; --max-font: 10.5pt; }
-  .weekly-sheets--A3 { --page-h: 281mm; --max-font: 14pt; }
-
   body { background: #fff; }
   .topbar, .no-print { display: none !important; }
-  .view { max-width: none; padding: 0; margin: 0; }
+  /* app.css の .view の下の余白が残ると、最後の週のあとに白紙が1枚出る。 */
+  main.view { max-width: none; padding: 0; margin: 0; }
   .view--wide > * { padding-inline: 0; }
 
   .weekly-sheet {
     break-after: page;
     break-inside: avoid;
     margin: 0;
-    padding: 8mm;
+    padding: var(--print-edge);
     color: #000;
   }
   .weekly-sheet:last-of-type { break-after: auto; }
-  .weekly-sheet__head { margin-bottom: 2mm; height: 7mm; }
+  .weekly-sheet__head { margin-bottom: var(--print-head-gap); height: var(--print-head); flex-wrap: nowrap; }
   .weekly-sheet__title { font-size: 13pt; }
   .weekly-sheet__range { font-size: 10pt; color: #000; }
 
@@ -191,31 +201,29 @@ thead .weekly-table__task { background: var(--surface-sunken); }
     --rule-day: #444;
     --rule-group: #000;
     min-width: 0;
-    /*
-     * 1週を1枚に収める。表の高さを em で見積もった値（--sheet-em、weekly.ts）で
-     * ページの残りの高さを割り、その大きさの字で刷る。線の太さと、名前の折り返しで
-     * 見積もりより伸びるぶんを控える（実測で約6%伸びた）。
-     */
-    font-size: min(var(--max-font), calc((var(--page-h) - 11mm) / var(--sheet-em) * 0.88));
-    line-height: 1.25;
+    font-size: var(--print-font);
+    line-height: var(--print-lh);
   }
-  .weekly-table__col-task { width: 12%; }
+  .weekly-table col { width: var(--print-w); }
   .weekly-table th,
-  .weekly-table td { padding: 0.25em 0.4em; border-width: 0.5pt; border-left-width: 1pt; }
+  .weekly-table td { padding: var(--print-pad); border-width: 0.5pt; border-left-width: 1pt; }
   .weekly-table thead th { background: #eee; border-bottom-width: 1.5pt; }
   .weekly-group > tr:first-child > * { border-top-width: 1.5pt; }
-  .weekly-table__task { position: static; background: #fff; border-right-width: 1.5pt !important; }
+  .weekly-table__task,
+  .weekly-table__slot { position: static; background: #fff; }
+  .weekly-table__task { border-right-width: 1.5pt !important; }
   thead .weekly-table__task { background: #eee; }
-  /* 紙では本文より小さい字を使わない。縮めると A4 で読めなくなる。 */
-  .weekly-table__slot { font-size: 1em; color: #000; }
+  .weekly-table__slot { color: #000; }
   .weekly-table__none { background: #f2f2f2; }
   .weekly-task:nth-child(even) > td:not(.weekly-table__none) { background: #f7f7f7; }
+  .weekly-attend + .weekly-attend > * { border-top-width: 1pt; }
 
   .weekly-table__notes > * { background: #fff; }
   .weekly-table__notes .weekly-table__none { background: #f2f2f2; }
-  .weekly-note { padding: 0.25em 0.4em !important; height: 3em; }
+  .weekly-note { padding: var(--print-pad) !important; }
   .weekly-note__input { display: none; }
-  .weekly-note__print { display: block; white-space: pre-wrap; }
+  /* 備考は書き足せるように、空でも2行ぶんの高さを取る。 */
+  .weekly-note__print { display: block; white-space: pre-wrap; min-height: calc(2em * var(--print-lh)); }
 
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

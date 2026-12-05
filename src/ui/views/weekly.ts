@@ -6,8 +6,8 @@
  * 確かめた意味がなくなる。PDFを自前で組まないのは、日本語フォントを抱えると
  * 数MBになるから。ブラウザの印刷なら「PDFに保存」を選ぶだけで済む。
  *
- * 紙は折らずに1枚で見渡したいので、1週を必ず1ページに収める。行の多い週ほど
- * 文字を小さくする（sheetEm）。A3 を選べば同じ行数でも大きな字で刷れる。
+ * 紙は折らずに1枚で見渡したいので、1週を必ず1ページに収める。収まる範囲で
+ * いちばん大きな字を選ぶ（weeklyPrint.ts）。A3 を選べば同じ行数でも大きな字で刷れる。
  */
 
 import type { Ctx } from '../app';
@@ -23,12 +23,16 @@ import {
 } from '../../core/weekly';
 import { SLOT_LABELS, WEEKDAY_LABELS } from '../../core/types';
 import { PAPER_SIZES, dayNotesFor, setDayNote, updateDatabase, type PaperSize } from '../../store/db';
-
-/**
- * 「残り全員」の欄に1行で並べる人数の目安。ページに収める計算に使う。
- * A4横の1日の欄は 4〜5字の名前が2つ並ぶ幅。少なめに見積もって、はみ出さない側に倒す。
- */
-const NAMES_PER_LINE = 2;
+import {
+  EDGE_MM,
+  HEAD_GAP_MM,
+  HEAD_MM,
+  LINE_HEIGHT,
+  PAD_X_EM,
+  PAD_Y_EM,
+  isClosedColumn,
+  printLayout,
+} from './weeklyPrint';
 
 export function renderWeekly(root: HTMLElement, ctx: Ctx): void {
   const db = ctx.db;
@@ -82,7 +86,7 @@ export function renderWeekly(root: HTMLElement, ctx: Ctx): void {
   root.append(
     el('p', { class: 'weekly-lead no-print',
       text: '内容を確かめて、必要なら下の備考に書き足してから「PDFで保存」を押してください。備考は自動で残ります。'
-        + '1週が1枚に収まるように、行の多い週は文字を小さくして刷ります。' }),
+        + '1週が1枚に収まる範囲で、いちばん大きな字で刷ります。' }),
     el('div', { class: 'weekly-paper no-print', role: 'radiogroup', 'aria-label': '用紙' },
       el('span', { class: 'weekly-paper__label', text: '用紙（横向き）' }),
       ...PAPER_SIZES.map((size) => el('button', {
@@ -97,7 +101,7 @@ export function renderWeekly(root: HTMLElement, ctx: Ctx): void {
         })),
       }))),
     el('div', { class: `weekly-sheets weekly-sheets--${paper}` },
-      ...sheets.map((sheet, index) => renderSheet(sheet, monthLabel, index + 1, sheets.length, saveNote))),
+      ...sheets.map((sheet, index) => renderSheet(sheet, paper, monthLabel, index + 1, sheets.length, saveNote))),
     el('div', { class: 'actions actions--sticky no-print' },
       el('button', {
         class: 'btn btn--primary btn--block',
@@ -143,53 +147,9 @@ function savePdf(monthLabel: string): void {
   window.print();
 }
 
-/** 1行あたりの高さ（em）。行の高さ = 欄の中の行数 × 行送り + 上下の余白。 */
-const LINE_EM = 1.25;
-const PAD_EM = 0.5;
-
-function rowEm(lines: number): number {
-  return Math.max(1, lines) * LINE_EM + PAD_EM;
-}
-
-/**
- * 出勤の欄の1日の欄に、1行で収まる文字幅の目安（全角1・半角0.55で数える）。
- * 名前の横に勤務時間を付けると折り返すことがあるので、行数の見積もりに使う。
- */
-const ATTEND_CHARS_PER_LINE = 12;
-
-function textWidth(text: string): number {
-  return [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) < 0x100 ? 0.55 : 1), 0);
-}
-
-function attendLines(cell: readonly AttendanceCell[] | null): number {
-  if (!cell) return 1;
-  return cell.reduce((sum, entry) => {
-    const width = textWidth(`${entry.name} ${formatHours(entry.startTime, entry.endTime)}`);
-    return sum + Math.max(1, Math.ceil(width / ATTEND_CHARS_PER_LINE));
-  }, 0);
-}
-
-function cellLines(row: WeekRow, names: readonly string[] | null): number {
-  if (!names) return 1;
-  return row.derive === 'rest' ? Math.ceil(names.length / NAMES_PER_LINE) : names.length;
-}
-
-/**
- * その週の表の高さを em で見積もる。印刷ではページの高さをこれで割って
- * 文字の大きさを決めるので、行の多い週でも1枚に収まる。
- */
-export function sheetEm(sheet: WeekSheet): number {
-  const header = rowEm(1);
-  const attendance = sheet.attendance
-    .reduce((sum, row) => sum + rowEm(Math.max(...row.cells.map(attendLines))), 0);
-  const tasks = sheet.rows
-    .reduce((sum, row) => sum + rowEm(Math.max(...row.cells.map((c) => cellLines(row, c)))), 0);
-  const notes = rowEm(2);
-  return header + attendance + tasks + notes;
-}
-
 function renderSheet(
   sheet: WeekSheet,
+  paper: PaperSize,
   monthLabel: string,
   page: number,
   pages: number,
@@ -198,18 +158,34 @@ function renderSheet(
   const days = sheet.columns.map((c) => c.day).filter((d): d is number => d !== null);
   const range = days.length > 0 ? `${days[0]}日〜${days[days.length - 1]}日` : '';
 
-  return el('section', { class: 'weekly-sheet', style: `--sheet-em:${sheetEm(sheet).toFixed(2)}` },
+  // 印刷の字の大きさと列の幅。見積もりに使った数字をそのまま CSS に渡す（weeklyPrint.ts）。
+  const layout = printLayout(sheet, paper);
+  const vars = [
+    `--print-font:${layout.fontPt}pt`,
+    `--print-lh:${LINE_HEIGHT}`,
+    `--print-pad:${PAD_Y_EM}em ${PAD_X_EM}em`,
+    `--print-edge:${EDGE_MM}mm`,
+    `--print-head:${HEAD_MM}mm`,
+    `--print-head-gap:${HEAD_GAP_MM}mm`,
+  ].join(';');
+  const mm = (value: number): string => `--print-w:${value.toFixed(2)}mm`;
+
+  return el('section', { class: 'weekly-sheet', style: vars },
     el('header', { class: 'weekly-sheet__head' },
       el('h2', { class: 'weekly-sheet__title', text: `${monthLabel} 業務割り振り` }),
       el('span', { class: 'weekly-sheet__range', text: `第${page}週 ${range}（${page}/${pages}）` })),
     el('div', { class: 'weekly-scroll' },
       el('table', { class: 'weekly-table' },
         el('colgroup', {},
-          el('col', { class: 'weekly-table__col-task' }),
-          ...sheet.columns.map(() => el('col', {}))),
+          el('col', { class: 'weekly-table__col-slot', style: mm(layout.slotMm) }),
+          el('col', { class: 'weekly-table__col-task', style: mm(layout.taskMm) }),
+          ...sheet.columns.map((_, i) => el('col', {
+            class: isClosedColumn(sheet, i) ? 'weekly-table__col-closed' : undefined,
+            style: mm(layout.dayMm[i] ?? 0),
+          }))),
         el('thead', {},
           el('tr', {},
-            el('th', { class: 'weekly-table__task', text: '業務' }),
+            el('th', { class: 'weekly-table__slot weekly-table__task', colspan: 2, text: '業務' }),
             ...sheet.columns.map((column) => el('th', {
               class: `weekly-table__day weekly-table__day--${column.weekday}`,
               text: column.day === null ? '' : `${column.day}（${WEEKDAY_LABELS[column.weekday]}）`,
@@ -218,9 +194,17 @@ function renderSheet(
         ...renderTaskGroups(sheet),
         el('tbody', { class: 'weekly-group weekly-group--notes' },
           el('tr', { class: 'weekly-table__notes' },
-            el('th', { class: 'weekly-table__task', scope: 'row', text: '備考' }),
+            el('th', { class: 'weekly-table__slot weekly-table__task', scope: 'row', colspan: 2, text: '備考' }),
             ...sheet.columns.map((column, i) =>
               renderNote(column.day, sheet.notes[i] ?? null, saveNote)))))));
+}
+
+/**
+ * 時間帯（出勤・朝・午前…）の見出し。塊の左に縦に1つだけ置く。
+ * 業務の名前の上に載せると、塊ごとに1行ずつ表が伸びて字が小さくなる。
+ */
+function slotHeader(label: string, rows: number): HTMLElement {
+  return el('th', { class: 'weekly-table__slot', scope: 'rowgroup', rowspan: rows, text: label });
 }
 
 /** 出勤の欄。区分ごとに1行、色と区切り線で分ける。 */
@@ -228,9 +212,8 @@ function renderAttendance(sheet: WeekSheet): HTMLElement | null {
   if (sheet.attendance.length === 0) return null;
   return el('tbody', { class: 'weekly-group weekly-group--attend' },
     ...sheet.attendance.map((row, i) => el('tr', { class: `weekly-attend weekly-attend--${row.kind}` },
-      el('th', { class: 'weekly-table__task', scope: 'row' },
-        i === 0 ? el('span', { class: 'weekly-table__slot', text: '出勤' }) : null,
-        row.label),
+      i === 0 ? slotHeader('出勤', sheet.attendance.length) : null,
+      el('th', { class: 'weekly-table__task', scope: 'row', text: row.label }),
       ...row.cells.map((cell) => renderAttendCell(cell)))));
 }
 
@@ -258,21 +241,19 @@ function renderTaskGroups(sheet: WeekSheet): HTMLElement[] {
   }
   return groups.map((rows) => el('tbody', { class: `weekly-group weekly-group--${rows[0]?.slot ?? 'PM'}` },
     ...rows.map((row, i) => el('tr', { class: 'weekly-task' },
-      el('th', { class: 'weekly-table__task', scope: 'row' },
-        i === 0 ? el('span', { class: 'weekly-table__slot', text: SLOT_LABELS[row.slot] }) : null,
-        row.name),
-      ...row.cells.map((names) => renderCell(row, names))))));
+      i === 0 ? slotHeader(SLOT_LABELS[row.slot], rows.length) : null,
+      el('th', { class: 'weekly-table__task', scope: 'row', text: row.name }),
+      ...row.cells.map((names) => renderCell(names))))));
 }
 
-function renderCell(row: WeekRow, names: readonly string[] | null): HTMLElement {
+/**
+ * 業務の欄。何人いても「・」で区切って横に詰める。1人1行で積むと表が縦に伸びて、
+ * 1枚に収めるために字が小さくなる。名前の途中では折り返さない。
+ */
+function renderCell(names: readonly string[] | null): HTMLElement {
   if (names === null) return el('td', { class: 'weekly-table__none' });
-  if (row.derive === 'rest') {
-    // 洗面のように人数の多い欄は、1人1行にすると表が縦に伸びるので詰めて並べる。
-    return el('td', { class: 'weekly-table__rest' },
-      ...names.map((name) => el('span', { class: 'weekly-table__name', text: name })));
-  }
   return el('td', {},
-    ...names.map((name) => el('div', {
+    ...names.map((name) => el('span', {
       class: name ? 'weekly-table__name' : 'weekly-table__name weekly-table__name--empty',
       text: name || '空き',
     })));
