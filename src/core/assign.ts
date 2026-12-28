@@ -170,15 +170,84 @@ export function canAssign(
   return true;
 }
 
-function initLoad(plan: Plan): Map<string, Load> {
-  const load = new Map<string, Load>();
-  for (const id of plan.staffIds) load.set(id, { total: 0, byTask: new Map() });
-  return load;
+/**
+ * 公平さは週ごとに測る（月曜始まり。週ごとの表と同じ区切り）。
+ * 月全体でそろえると、ある週は同じ人に入浴が続き、別の週にまとめて外れる、
+ * ということが起きる。現場は週の表で見るので、週の中でそろえる。
+ */
+export function weekOfDay(plan: Pick<Plan, 'year' | 'month'>, day: number): number {
+  const first = new Date(plan.year, plan.month - 1, 1).getDay();
+  const lead = (first + 6) % 7; // 月曜を 0 として、1日が何日目か
+  return Math.floor((day - 1 + lead) / 7);
 }
 
-/** その人の出勤日数。公平性はすべてこれで割った「1日あたり」で測る。 */
-function workdaysOf(plan: Plan, staffId: string): number {
-  return plan.workingByStaff.get(staffId)?.size || 1;
+/** 月全体の負担を数えるときの「週」の番号。 */
+const WHOLE_MONTH = -1;
+
+/**
+ * 月全体のそろい具合をどれだけ効かせるか（週の何倍か）。週でそろえたうえで、
+ * 毎週の「1回多い人」が同じ人に重ならないよう、月でも弱めにそろえる。
+ */
+const MONTH_SHARE = 0.7;
+
+/** 負担を数える単位。人 × 週（WHOLE_MONTH なら月全体）。 */
+function loadKey(staffId: string, week: number): string {
+  return `${staffId}#${week}`;
+}
+
+function initLoad(): Map<string, Load> {
+  return new Map<string, Load>();
+}
+
+function loadOf(load: Map<string, Load>, staffId: string, week: number): Load {
+  const key = loadKey(staffId, week);
+  let entry = load.get(key);
+  if (!entry) {
+    entry = { total: 0, byTask: new Map() };
+    load.set(key, entry);
+  }
+  return entry;
+}
+
+interface WeekIndex {
+  /** 人 × 週 の出勤日数。 */
+  readonly workdays: ReadonlyMap<string, number>;
+  /** 週ごとの、その週に出勤している人。 */
+  readonly staff: ReadonlyMap<number, readonly string[]>;
+  /** 週ごとの、業務ごとに担当できる人（その週に出勤している人の中で）。 */
+  readonly eligible: ReadonlyMap<number, ReadonlyMap<string, readonly string[]>>;
+}
+
+/** 局所改善でコストを何千回も測るので、週の区切りは Plan ごとに一度だけ数える。 */
+const weekIndexCache = new WeakMap<Plan, WeekIndex>();
+
+function weekIndex(plan: Plan): WeekIndex {
+  const cached = weekIndexCache.get(plan);
+  if (cached) return cached;
+  const workdays = new Map<string, number>();
+  const byWeek = new Map<number, Set<string>>();
+  for (const [staffId, days] of plan.workingByStaff) {
+    workdays.set(loadKey(staffId, WHOLE_MONTH), days.size);
+    for (const day of days) {
+      const week = weekOfDay(plan, day);
+      workdays.set(loadKey(staffId, week), (workdays.get(loadKey(staffId, week)) ?? 0) + 1);
+      const set = byWeek.get(week) ?? new Set<string>();
+      set.add(staffId);
+      byWeek.set(week, set);
+    }
+  }
+  const staff = new Map([...byWeek].map(([week, set]) => [week, [...set].sort()]));
+  staff.set(WHOLE_MONTH, [...plan.workingByStaff.keys()].sort());
+  const eligible = new Map([...staff].map(([week, ids]) => [week, new Map(plan.tasks.map((task) =>
+    [task.taskId, ids.filter((id) => isEligible(id, task, plan))]))]));
+  const index = { workdays, staff, eligible };
+  weekIndexCache.set(plan, index);
+  return index;
+}
+
+/** その週の出勤日数。公平性はすべてこれで割った「1日あたり」で測る。 */
+function workdaysOf(plan: Plan, staffId: string, week: number): number {
+  return weekIndex(plan).workdays.get(loadKey(staffId, week)) ?? 0;
 }
 
 /** 学習ルールによる加点・減点。 */
@@ -213,16 +282,21 @@ function candidateScore(
   plan: Plan,
   settings: AssignSettings,
 ): number {
-  const entry = load.get(staffId) ?? { total: 0, byTask: new Map<string, number>() };
-  const workdays = workdaysOf(plan, staffId);
-
-  const totalRate = entry.total / workdays;
-  const taskRate = (entry.byTask.get(slot.taskId) ?? 0) / workdays;
+  const rates = (week: number): { total: number; task: number } => {
+    const entry = load.get(loadKey(staffId, week));
+    const workdays = workdaysOf(plan, staffId, week) || 1;
+    return {
+      total: (entry?.total ?? 0) / workdays,
+      task: (entry?.byTask.get(slot.taskId) ?? 0) / workdays,
+    };
+  };
+  const week = rates(weekOfDay(plan, slot.day));
+  const month = rates(WHOLE_MONTH);
   const task = plan.tasksById.get(slot.taskId);
   const tier = task ? preferenceTier(staffId, task, slot.day, plan) : 0;
 
-  return settings.weightFairnessTotal * totalRate
-    + settings.weightFairnessTask * taskRate
+  return settings.weightFairnessTotal * (week.total + MONTH_SHARE * month.total)
+    + settings.weightFairnessTask * (week.task + MONTH_SHARE * month.task)
     + settings.weightPreference * tier
     + settings.weightLearnedRule * rulePenalty(staffId, slot, plan.rules);
 }
@@ -283,35 +357,41 @@ export function totalCost(
   plan: Plan,
   settings: AssignSettings,
 ): number {
-  const load = initLoad(plan);
+  const load = initLoad();
   let rulePart = 0;
   let preferencePart = 0;
 
   for (const a of assignments) {
-    const entry = a.staffId ? load.get(a.staffId) : undefined;
-    if (!entry) continue;
+    if (!a.staffId || !plan.workingByStaff.has(a.staffId)) continue;
     const task = plan.tasksById.get(a.taskId);
-    entry.total += task ? weightOf(task.difficulty) : 1;
-    entry.byTask.set(a.taskId, (entry.byTask.get(a.taskId) ?? 0) + 1);
+    for (const week of [weekOfDay(plan, a.day), WHOLE_MONTH]) {
+      const entry = loadOf(load, a.staffId, week);
+      entry.total += task ? weightOf(task.difficulty) : 1;
+      entry.byTask.set(a.taskId, (entry.byTask.get(a.taskId) ?? 0) + 1);
+    }
     rulePart += rulePenalty(a.staffId, { taskId: a.taskId, weekday: a.weekday }, plan.rules);
     if (task) preferencePart += preferenceTier(a.staffId, task, a.day, plan);
   }
 
-  const normalized = plan.staffIds.map(
-    (id) => (load.get(id) as Load).total / workdaysOf(plan, id),
-  );
-
-  // 業務ごとの偏りは、その業務を担当しうる人の中だけで測る。
-  // 担当できない人の 0 回を混ぜると分散が無意味に膨らむ。
-  // 回数そのものではなく「出勤1日あたりの回数」で比べる。
+  // 週ごとに、その週に来ている人の「1日あたり負担」と、業務ごとの
+  // 「1日あたり回数」のばらつきを測って足す。担当できない人の 0 回は混ぜない。
+  let totalVariance = 0;
   let taskVariance = 0;
-  for (const task of plan.tasks) {
-    const eligible = plan.staffIds.filter((id) => isEligible(id, task, plan));
-    if (eligible.length === 0) continue;
-    const rates = eligible.map(
-      (id) => ((load.get(id) as Load).byTask.get(task.taskId) ?? 0) / workdaysOf(plan, id),
-    );
-    taskVariance += variance(rates) * weightOf(task.difficulty);
+  const index = weekIndex(plan);
+  for (const [week, staffIds] of index.staff) {
+    const rate = (id: string, pick: (entry: Load) => number): number => {
+      const entry = load.get(loadKey(id, week));
+      return (entry ? pick(entry) : 0) / (workdaysOf(plan, id, week) || 1);
+    };
+    // 月全体は弱めに（MONTH_SHARE）。週の数で足し上がる週のぶんとつり合うよう、週の数を掛ける。
+    const share = week === WHOLE_MONTH ? MONTH_SHARE * Math.max(1, index.staff.size - 1) : 1;
+    totalVariance += share * variance(staffIds.map((id) => rate(id, (e) => e.total)));
+    for (const task of plan.tasks) {
+      const eligible = index.eligible.get(week)?.get(task.taskId) ?? [];
+      if (eligible.length === 0) continue;
+      taskVariance += share * variance(eligible.map((id) => rate(id, (e) => e.byTask.get(task.taskId) ?? 0)))
+        * weightOf(task.difficulty);
+    }
   }
 
   // 未割り当ての枠は強く嫌う。
@@ -330,7 +410,7 @@ export function totalCost(
     else seen.add(key);
   }
 
-  return settings.weightFairnessTotal * variance(normalized)
+  return settings.weightFairnessTotal * totalVariance
     + settings.weightFairnessTask * taskVariance
     + settings.weightPreference * preferencePart
     + settings.weightPreference * doubled
@@ -376,7 +456,7 @@ function repairUnfilled(result: Assignment[], plan: Plan): void {
 
 /** 貪欲割り当て。各枠でその時点の負担が最も軽い候補を選ぶ。 */
 function greedyAssign(plan: Plan, settings: AssignSettings, seed: number): Assignment[] {
-  const load = initLoad(plan);
+  const load = initLoad();
   const result: Assignment[] = [];
   // 最低人数を超える枠（手作業の2人目・フリーなど）は plan.slots の最後に並ぶ。
   // その手前で穴埋めをして、決まった枠の空きを先に埋め切る。
@@ -422,9 +502,11 @@ function greedyAssign(plan: Plan, settings: AssignSettings, seed: number): Assig
       }
     }
 
-    const entry = load.get(bestStaff) as Load;
-    entry.total += slot.weight;
-    entry.byTask.set(slot.taskId, (entry.byTask.get(slot.taskId) ?? 0) + 1);
+    for (const week of [weekOfDay(plan, slot.day), WHOLE_MONTH]) {
+      const entry = loadOf(load, bestStaff, week);
+      entry.total += slot.weight;
+      entry.byTask.set(slot.taskId, (entry.byTask.get(slot.taskId) ?? 0) + 1);
+    }
     result[here] = {
       day: slot.day, taskId: slot.taskId, index: slot.index, staffId: bestStaff, weekday: slot.weekday,
     };

@@ -8,7 +8,7 @@
  * 意味がないので、担当できる業務の顔ぶれごとにプールを分けて集計する。
  */
 
-import { isEligible } from './assign';
+import { isEligible, weekOfDay } from './assign';
 import { weightOf } from './difficulty';
 import type { Assignment, Plan } from './types';
 
@@ -25,7 +25,10 @@ export interface StaffStat {
 export interface Pool {
   readonly label: string;
   readonly memberCount: number;
-  /** プール内の「1日あたり負担」の最大差。小さいほど公平。 */
+  /**
+   * プール内の「1日あたり負担」の差。週ごとに測り、いちばん差の大きい週の値。
+   * 割り振りは週の中でそろえるので、見せる数字も週で測る。小さいほど公平。
+   */
   readonly spread: number;
   readonly staffIds: readonly string[];
 }
@@ -93,14 +96,42 @@ export function buildStats(assignments: readonly Assignment[], plan: Plan): Stat
     else grouped.set(key, [s]);
   }
 
+  // 人 × 週 の負担と出勤日数。
+  const weekKey = (staffId: string, week: number): string => `${staffId}#${week}`;
+  const weekLoad = new Map<string, number>();
+  for (const a of assignments) {
+    if (!a.staffId) continue;
+    const task = plan.tasksById.get(a.taskId);
+    const key = weekKey(a.staffId, weekOfDay(plan, a.day));
+    weekLoad.set(key, (weekLoad.get(key) ?? 0) + (task ? weightOf(task.difficulty) : 1));
+  }
+  const weekDays = new Map<string, number>();
+  const weeks = new Set<number>();
+  for (const [staffId, days] of plan.workingByStaff) {
+    for (const day of days) {
+      const week = weekOfDay(plan, day);
+      weeks.add(week);
+      weekDays.set(weekKey(staffId, week), (weekDays.get(weekKey(staffId, week)) ?? 0) + 1);
+    }
+  }
+  const weeklySpread = (staffIds: readonly string[]): number => {
+    let widest = 0;
+    for (const week of weeks) {
+      const rates = staffIds
+        .filter((id) => (weekDays.get(weekKey(id, week)) ?? 0) > 0)
+        .map((id) => (weekLoad.get(weekKey(id, week)) ?? 0) / (weekDays.get(weekKey(id, week)) as number));
+      if (rates.length > 1) widest = Math.max(widest, Math.max(...rates) - Math.min(...rates));
+    }
+    return widest;
+  };
+
   const taskName = (id: string): string => plan.tasksById.get(id)?.name ?? id;
   const pools: Pool[] = [...grouped.entries()]
     .map(([key, members]) => {
-      const rates = members.map((m) => m.perDay);
       return {
         label: key === '' ? '担当できる業務なし' : key.split('+').map(taskName).join('・'),
         memberCount: members.length,
-        spread: Math.round((Math.max(...rates) - Math.min(...rates)) * 1000) / 1000,
+        spread: Math.round(weeklySpread(members.map((m) => m.staffId)) * 1000) / 1000,
         staffIds: members.map((m) => m.staffId),
       };
     })

@@ -303,7 +303,7 @@ function renderResult(root: HTMLElement, ctx: Ctx, plan: Plan, run: Run, runs: r
     ...stats.pools.map((pool) => el('div', { class: 'card' },
       el('div', { class: 'card__title', text: pool.label }),
       el('p', { class: 'card__body',
-        text: `${pool.memberCount}人 / 1日あたり負担の最大差 ${pool.spread.toFixed(2)}` }),
+        text: `${pool.memberCount}人 / 週ごとの1日あたり負担の最大差 ${pool.spread.toFixed(2)}` }),
       el('div', { class: 'bar', style: 'margin-top:var(--step-2)' },
         el('div', {
           class: pool.spread > 0.5 ? 'bar__fill bar__fill--wide' : 'bar__fill',
