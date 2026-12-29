@@ -16,6 +16,7 @@ import { emptyDatabase, exportBackup, importBackup, newId, saveDatabase, type Da
 import { SLOT_LABELS, SLOT_ORDER, displayNameOf, isDerivedTask, type Task } from '../../core/types';
 import { renderCapability } from './capability';
 import { renderShiftTypes } from './shiftTypes';
+import { renderFreeSettings } from './freeSettings';
 
 export function renderSettings(root: HTMLElement, ctx: Ctx): void {
   const db = ctx.db;
@@ -46,6 +47,7 @@ export function renderSettings(root: HTMLElement, ctx: Ctx): void {
   );
 
   renderCapability(root, ctx);
+  renderFreeSettings(root, ctx);
   renderShiftTypes(root, ctx);
 
   root.append(
@@ -127,6 +129,7 @@ export function renderSettings(root: HTMLElement, ctx: Ctx): void {
 function deriveSummary(task: Task, ctx: Ctx): string {
   if (task.derive === 'rest') return `${SLOT_LABELS[task.slot]} / 残りの人全員`;
   if (task.derive === 'free') return `${SLOT_LABELS[task.slot]} / 業務の無い人全員`;
+  if (task.derive === 'freeDay') return '午前も午後も業務の無い人全員';
   if (task.derive === 'fixed') {
     const person = ctx.db.staff.find((s) => s.staffId === task.fixedStaffId);
     return `${SLOT_LABELS[task.slot]} / 担当 ${person ? displayNameOf(person) : '未設定'}`;

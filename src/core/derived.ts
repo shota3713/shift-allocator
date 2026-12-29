@@ -11,8 +11,7 @@
 
 import { taskAppliesTo } from './assign';
 import { presentStaff, weekdayOf } from './plan';
-import { freeHalves } from './shiftCode';
-import { SLOT, type Plan, type Slot, type Task } from './types';
+import { SLOT, type AttendanceEntry, type Plan, type Slot, type Task } from './types';
 
 export interface SeatAssignment {
   readonly day: number;
@@ -55,16 +54,54 @@ function fixedSeats(task: Task, day: number, plan: Plan): string[] {
   return here ? [task.fixedStaffId] : [];
 }
 
+function halfOf(slot: Slot): 'am' | 'pm' | null {
+  return slot === SLOT.MORNING || slot === SLOT.AM ? 'am' : slot === SLOT.PM ? 'pm' : null;
+}
+
+function isFreeHalf(entry: AttendanceEntry, half: 'am' | 'pm'): boolean {
+  return half === 'am' ? entry.freeAm === true : entry.freePm === true;
+}
+
 /**
- * その時間帯がフリー（F）の人。業務は割り振らないが、洗面や午前・午後フリーには入る。
- * 1日フリーの人も、日/F の午後も。昼と夕方には入れない。
+ * その時間帯がフリーの人（勤務表の F か、設定の「いつもフリー」）。業務は割り振らないが、
+ * 洗面や午前・午後フリーには入る。日/F の午後も。昼と夕方には入れない。
  */
 function freeStaff(day: number, slot: Slot, plan: Plan): string[] {
-  const half = slot === SLOT.MORNING || slot === SLOT.AM ? 'am' : slot === SLOT.PM ? 'pm' : null;
+  const half = halfOf(slot);
   if (!half) return [];
   return (plan.attendance.get(day) ?? [])
-    .filter((entry) => entry.status !== 'absent' && !entry.driver && freeHalves(entry.code)[half])
+    .filter((entry) => entry.status !== 'absent' && !entry.driver && isFreeHalf(entry, half))
     .map((entry) => entry.staffId);
+}
+
+/** 業務が無くてもフリーの欄に出さない人。ただしその半日がフリー（F・いつもフリー）なら出す。 */
+function hiddenFromFree(day: number, half: 'am' | 'pm' | 'both', plan: Plan): Set<string> {
+  return new Set((plan.attendance.get(day) ?? [])
+    .filter((entry) => entry.hideFromFree === true)
+    .filter((entry) => half === 'both'
+      ? !(isFreeHalf(entry, 'am') && isFreeHalf(entry, 'pm'))
+      : !isFreeHalf(entry, half))
+    .map((entry) => entry.staffId));
+}
+
+/** その時間帯に何か業務を持っている人。 */
+function busyIn(day: number, slot: Slot, taken: readonly SeatAssignment[], plan: Plan): Set<string> {
+  return new Set(taken
+    .filter((a) => a.day === day && a.staffId && plan.tasksById.get(a.taskId)?.slot === slot)
+    .map((a) => a.staffId));
+}
+
+/** 午前にも午後にもいて（現場かフリー）、どちらにも業務を持っていない人全員（1日フリー）。 */
+function freeDaySeats(day: number, taken: readonly SeatAssignment[], plan: Plan): string[] {
+  const inHalf = (slot: Slot): Set<string> => new Set([
+    ...presentStaff(plan.workingByDay.get(day) ?? [], day, slot, plan.presence),
+    ...freeStaff(day, slot, plan),
+  ]);
+  const am = inHalf(SLOT.AM);
+  const pm = inHalf(SLOT.PM);
+  const busy = new Set([...busyIn(day, SLOT.AM, taken, plan), ...busyIn(day, SLOT.PM, taken, plan)]);
+  const hidden = hiddenFromFree(day, 'both', plan);
+  return [...am].filter((id) => pm.has(id) && !busy.has(id) && !hidden.has(id)).sort();
 }
 
 /**
@@ -77,16 +114,22 @@ function restSeats(
   taken: readonly SeatAssignment[],
   plan: Plan,
 ): string[] {
-  const busy = new Set(taken
-    .filter((a) => a.day === day && a.staffId && plan.tasksById.get(a.taskId)?.slot === task.slot)
-    .map((a) => a.staffId));
+  const busy = busyIn(day, task.slot, taken, plan);
   const here = [
     ...presentStaff(plan.workingByDay.get(day) ?? [], day, task.slot, plan.presence),
     ...freeStaff(day, task.slot, plan),
   ];
-  return [...new Set(here)]
-    .filter((staffId) => !busy.has(staffId))
-    .filter((staffId) => task.derive === 'free' || plan.capable.get(task.taskId)?.has(staffId) === true);
+  const candidates = [...new Set(here)].filter((staffId) => !busy.has(staffId));
+  if (task.derive !== 'free') {
+    return candidates.filter((staffId) => plan.capable.get(task.taskId)?.has(staffId) === true);
+  }
+  // 1日フリーの欄に出た人は、午前・午後フリーには重ねて出さない。
+  const wholeDay = new Set(taken
+    .filter((a) => a.day === day && plan.tasksById.get(a.taskId)?.derive === 'freeDay')
+    .map((a) => a.staffId));
+  const half = halfOf(task.slot);
+  const hidden = half ? hiddenFromFree(day, half, plan) : new Set<string>();
+  return candidates.filter((staffId) => !wholeDay.has(staffId) && !hidden.has(staffId));
 }
 
 export function deriveAssignments(plan: Plan, assignments: readonly SeatAssignment[]): SeatAssignment[] {
@@ -95,9 +138,11 @@ export function deriveAssignments(plan: Plan, assignments: readonly SeatAssignme
     staffIds.forEach((staffId, index) => derived.push({ day, taskId, index, staffId }));
   };
 
-  // 「残り全員」は、ほかの決まり方の人が出そろってから数える。
+  // 「残り全員」は、ほかの決まり方の人が出そろってから数える。1日フリーはその前に決める。
+  const isRest = (t: Task): boolean => t.derive === 'rest' || t.derive === 'free' || t.derive === 'freeDay';
+  const wholeDay = plan.derivedTasks.filter((t) => t.derive === 'freeDay');
   const rest = plan.derivedTasks.filter((t) => t.derive === 'rest' || t.derive === 'free');
-  const others = plan.derivedTasks.filter((t) => t.derive !== 'rest' && t.derive !== 'free');
+  const others = plan.derivedTasks.filter((t) => !isRest(t));
 
   for (const day of businessDays(plan)) {
     const weekday = weekdayOf(plan.year, plan.month, day);
@@ -105,6 +150,10 @@ export function deriveAssignments(plan: Plan, assignments: readonly SeatAssignme
       if (!taskAppliesTo(task.appliesTo, weekday)) continue;
       if (task.derive === 'fixed') push(day, task.taskId, fixedSeats(task, day, plan));
       else push(day, task.taskId, followSeats(task, day, assignments, plan));
+    }
+    for (const task of wholeDay) {
+      if (!taskAppliesTo(task.appliesTo, weekday)) continue;
+      push(day, task.taskId, freeDaySeats(day, [...assignments, ...derived], plan));
     }
     for (const task of rest) {
       if (!taskAppliesTo(task.appliesTo, weekday)) continue;

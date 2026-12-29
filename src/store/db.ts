@@ -194,8 +194,18 @@ function normalizeShiftType(type: ShiftType): ShiftType {
   };
 }
 
+/** 職員のフリーの設定を、決まった値だけに揃える。 */
+function normalizeStaff(staff: Staff): Staff {
+  const mode = staff.freeMode;
+  return {
+    ...staff,
+    freeMode: mode === 'am' || mode === 'pm' || mode === 'day' ? mode : '',
+    hideFromFree: staff.hideFromFree === true,
+  };
+}
+
 function isTaskDerive(value: unknown): value is TaskDerive {
-  return value === '' || value === 'rest' || value === 'free' || value === 'fixed'
+  return value === '' || value === 'rest' || value === 'free' || value === 'freeDay' || value === 'fixed'
     || (typeof value === 'string' && value.startsWith('follow:'));
 }
 
@@ -303,7 +313,7 @@ function normalize(raw: unknown): Database {
   const { tasks, offered } = withLaterBuiltIns(list<Task>(value.tasks).map(normalizeTask), settings);
   return {
     version: 2,
-    staff: list<Staff>(value.staff),
+    staff: list<Staff>(value.staff).map(normalizeStaff),
     aliases: list<Alias>(value.aliases),
     tasks,
     shiftTypes: list<ShiftType>(value.shiftTypes).map(normalizeShiftType),

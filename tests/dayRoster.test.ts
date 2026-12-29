@@ -120,6 +120,62 @@ describe('当日の実際の配置', () => {
   });
 });
 
+describe('1日フリーと、フリーの設定', () => {
+  const NURSE = '看護職員';
+  const tasks: Task[] = defaultTasks([CARE]).filter((t) =>
+    ['BATH', 'FREE_AM', 'FREE_DAY', 'RENRAKU', 'FREE_PM'].includes(t.taskId));
+  const team = () => [
+    staff('n1', '看護一', NURSE),
+    ...Array.from({ length: 5 }, (_, i) => staff(`c${i}`, `介護${i}`, CARE)),
+  ];
+  const rows = (db: Database) => {
+    const { plan, assignments } = run(db);
+    const derived = deriveAssignments(plan, assignments);
+    const on = (taskId: string) => derived
+      .filter((a) => a.day === 1 && a.taskId === taskId).map((a) => a.staffId).sort();
+    const tasksOf = (staffId: string) => assignments
+      .filter((a) => a.day === 1 && a.staffId === staffId).map((a) => a.taskId);
+    return { on, tasksOf, assignments };
+  };
+
+  test('午前も午後も業務の無い人は1日フリーにまとめ、午前・午後フリーには重ねない', () => {
+    const { on, assignments } = rows(databaseWith({ period, staff: team(), tasks, days: [1] }));
+    const busy = (slot: string) => new Set(assignments
+      .filter((a) => a.day === 1 && a.staffId && tasks.find((t) => t.taskId === a.taskId)?.slot === slot)
+      .map((a) => a.staffId));
+    const am = busy(SLOT.AM);
+    const pm = busy(SLOT.PM);
+    const ids = team().map((s) => s.staffId);
+    expect(on('FREE_DAY')).toEqual(ids.filter((id) => !am.has(id) && !pm.has(id)).sort());
+    expect(on('FREE_AM')).toEqual(ids.filter((id) => !am.has(id) && pm.has(id)).sort());
+    expect(on('FREE_PM')).toEqual(ids.filter((id) => am.has(id) && !pm.has(id)).sort());
+  });
+
+  test('いつも午前フリーの人には、午前の業務を割り振らない', () => {
+    const people = team().map((s) => (s.staffId === 'c0' ? { ...s, freeMode: 'am' as const } : s));
+    const { on, tasksOf } = rows(databaseWith({ period, staff: people, tasks, days: [1, 2, 3] }));
+    expect(tasksOf('c0').filter((id) => id === 'BATH')).toEqual([]);
+    expect([...on('FREE_AM'), ...on('FREE_DAY')]).toContain('c0');
+  });
+
+  test('いつも1日フリーの人は、業務を持たずに1日フリーに出る', () => {
+    const people = team().map((s) => (s.staffId === 'c1' ? { ...s, freeMode: 'day' as const } : s));
+    const { on, tasksOf } = rows(databaseWith({ period, staff: people, tasks, days: [1] }));
+    expect(tasksOf('c1')).toEqual([]);
+    expect(on('FREE_DAY')).toContain('c1');
+    expect(on('FREE_AM')).not.toContain('c1');
+  });
+
+  test('フリー欄に出さない人は、業務が無くてもフリーの欄に出ない。勤務表で F の日は出す', () => {
+    const people = team().map((s) => (s.staffId === 'n1' ? { ...s, hideFromFree: true } : s));
+    const plain = rows(databaseWith({ period, staff: people, tasks, days: [1] }));
+    for (const id of ['FREE_AM', 'FREE_DAY', 'FREE_PM']) expect(plain.on(id)).not.toContain('n1');
+
+    const coded = rows(databaseWith({ period, staff: people, tasks, days: [1], codes: { n1: { 1: 'F' } } }));
+    expect(coded.on('FREE_DAY')).toContain('n1');
+  });
+});
+
 describe('朝の受け入れ', () => {
   const NURSE = '看護職員';
   const tasks: Task[] = defaultTasks([CARE]).filter((t) =>
@@ -199,7 +255,9 @@ describe('朝の受け入れ', () => {
 
 describe('午前フリー・午後フリー', () => {
   const NURSE = '看護職員';
-  const tasks: Task[] = defaultTasks([CARE]).filter((t) => t.slot === SLOT.AM || t.taskId === 'FREE_PM');
+  // 1日フリーの欄は下の describe で見る。ここでは午前・午後フリーだけ。
+  const tasks: Task[] = defaultTasks([CARE])
+    .filter((t) => (t.slot === SLOT.AM || t.taskId === 'FREE_PM') && t.taskId !== 'FREE_DAY');
 
   function withCare(count: number) {
     const db = databaseWith({
@@ -293,6 +351,62 @@ describe('午前フリー・午後フリー', () => {
     // 午後は業務が無いので全員。
     const freePm = derived.filter((a) => a.day === 1 && a.taskId === 'FREE_PM').map((a) => a.staffId);
     expect(freePm.sort()).toEqual([...everyone, 'f1'].sort());
+  });
+});
+
+describe('1日フリーと、フリーの設定', () => {
+  const NURSE = '看護職員';
+  const tasks: Task[] = defaultTasks([CARE]).filter((t) =>
+    ['BATH', 'FREE_AM', 'FREE_DAY', 'RENRAKU', 'FREE_PM'].includes(t.taskId));
+  const team = () => [
+    staff('n1', '看護一', NURSE),
+    ...Array.from({ length: 5 }, (_, i) => staff(`c${i}`, `介護${i}`, CARE)),
+  ];
+  const rows = (db: Database) => {
+    const { plan, assignments } = run(db);
+    const derived = deriveAssignments(plan, assignments);
+    const on = (taskId: string) => derived
+      .filter((a) => a.day === 1 && a.taskId === taskId).map((a) => a.staffId).sort();
+    const tasksOf = (staffId: string) => assignments
+      .filter((a) => a.day === 1 && a.staffId === staffId).map((a) => a.taskId);
+    return { on, tasksOf, assignments };
+  };
+
+  test('午前も午後も業務の無い人は1日フリーにまとめ、午前・午後フリーには重ねない', () => {
+    const { on, assignments } = rows(databaseWith({ period, staff: team(), tasks, days: [1] }));
+    const busy = (slot: string) => new Set(assignments
+      .filter((a) => a.day === 1 && a.staffId && tasks.find((t) => t.taskId === a.taskId)?.slot === slot)
+      .map((a) => a.staffId));
+    const am = busy(SLOT.AM);
+    const pm = busy(SLOT.PM);
+    const ids = team().map((s) => s.staffId);
+    expect(on('FREE_DAY')).toEqual(ids.filter((id) => !am.has(id) && !pm.has(id)).sort());
+    expect(on('FREE_AM')).toEqual(ids.filter((id) => !am.has(id) && pm.has(id)).sort());
+    expect(on('FREE_PM')).toEqual(ids.filter((id) => am.has(id) && !pm.has(id)).sort());
+  });
+
+  test('いつも午前フリーの人には、午前の業務を割り振らない', () => {
+    const people = team().map((s) => (s.staffId === 'c0' ? { ...s, freeMode: 'am' as const } : s));
+    const { on, tasksOf } = rows(databaseWith({ period, staff: people, tasks, days: [1, 2, 3] }));
+    expect(tasksOf('c0').filter((id) => id === 'BATH')).toEqual([]);
+    expect([...on('FREE_AM'), ...on('FREE_DAY')]).toContain('c0');
+  });
+
+  test('いつも1日フリーの人は、業務を持たずに1日フリーに出る', () => {
+    const people = team().map((s) => (s.staffId === 'c1' ? { ...s, freeMode: 'day' as const } : s));
+    const { on, tasksOf } = rows(databaseWith({ period, staff: people, tasks, days: [1] }));
+    expect(tasksOf('c1')).toEqual([]);
+    expect(on('FREE_DAY')).toContain('c1');
+    expect(on('FREE_AM')).not.toContain('c1');
+  });
+
+  test('フリー欄に出さない人は、業務が無くてもフリーの欄に出ない。勤務表で F の日は出す', () => {
+    const people = team().map((s) => (s.staffId === 'n1' ? { ...s, hideFromFree: true } : s));
+    const plain = rows(databaseWith({ period, staff: people, tasks, days: [1] }));
+    for (const id of ['FREE_AM', 'FREE_DAY', 'FREE_PM']) expect(plain.on(id)).not.toContain('n1');
+
+    const coded = rows(databaseWith({ period, staff: people, tasks, days: [1], codes: { n1: { 1: 'F' } } }));
+    expect(coded.on('FREE_DAY')).toContain('n1');
   });
 });
 

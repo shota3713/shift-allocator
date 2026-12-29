@@ -98,6 +98,11 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
       derive: 'free',
       note: '午前に業務の無い人が全員入ります（フリー勤務の人も入ります）',
     }),
+    // 午前も午後も業務の無い人は、午前・午後フリーではなくこちらにまとめる。
+    row('FREE_DAY', '1日フリー', SLOT.AM, 1, 1, [], {
+      derive: 'freeDay',
+      note: '午前も午後も業務の無い人が全員入ります（この人は午前・午後フリーには出しません）',
+    }),
     // 昼は看護師が優先。早番は最後。上の順の人が出払ってから下へ降りる。
     row('NOON', '昼担当', SLOT.NOON, 2, 3, careAndNurse, {
       preferOrder: [`job:${nurse}`, 'amOnly', 'kind:LATE', 'kind:EARLY'],
@@ -141,7 +146,7 @@ export function defaultTasks(careJobs: readonly string[]): Task[] {
  */
 export const LATER_BUILT_INS: readonly string[] = [
   'MORNING_MEAL', 'MORNING_DRINK', 'MORNING_RENRAKU', 'MORNING_WASH', 'MORNING_VITAL',
-  'FREE_AM', 'FREE_PM', 'EVENING_CLEAN',
+  'FREE_AM', 'FREE_PM', 'EVENING_CLEAN', 'FREE_DAY',
 ];
 
 /** 組み込みの業務の旧い名前。保存データがこの名前のままなら、いまの名前に直す。 */

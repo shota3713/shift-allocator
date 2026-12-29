@@ -36,7 +36,23 @@ export interface Staff {
   readonly job: string;
   readonly active: boolean;
   readonly note: string;
+  /**
+   * いつもフリーにする半日（設定で選ぶ）。勤務表の区分が現場でも、出勤した日の
+   * その半日には業務を割り振らず、フリーの欄に出す。空ならしない。
+   */
+  readonly freeMode?: StaffFreeMode;
+  /**
+   * 業務が無い半日でも、午前・午後・1日フリーの欄に出さない（看護師・管理者など）。
+   * 勤務表で F の人と、いつもフリーにしている半日は、これに関係なく出す。
+   */
+  readonly hideFromFree?: boolean;
 }
+
+export type StaffFreeMode = '' | 'am' | 'pm' | 'day';
+
+export const STAFF_FREE_MODE_LABELS: Record<StaffFreeMode, string> = {
+  '': 'しない', am: '午前フリー', pm: '午後フリー', day: '1日フリー',
+};
 
 /** 表に出す名前。短縮名があればそちら。 */
 export function displayNameOf(staff: Pick<Staff, 'name' | 'displayName'>): string {
@@ -107,6 +123,7 @@ export interface Task {
    *                     カンマで並べると、それぞれの1人目（手作業 = レクリーダーと連絡帳係）
    *   'rest'            その時間帯に現場にいて、何も持っていない人全員（洗面）
    *   'free'            その時間帯に何も持っていない人全員。担当できる人の設定は見ない（午前・午後フリー）
+   *   'freeDay'         午前も午後も何も持っていない人全員（1日フリー）。この人は午前・午後フリーには出さない
    *   'fixed'           fixedStaffId の人が出勤した日に、その人（夕方清掃）
    */
   readonly derive: TaskDerive;
@@ -126,7 +143,7 @@ export interface Task {
   readonly fillWhenCapable?: boolean;
 }
 
-export type TaskDerive = '' | 'rest' | 'free' | 'fixed' | `follow:${string}`;
+export type TaskDerive = '' | 'rest' | 'free' | 'freeDay' | 'fixed' | `follow:${string}`;
 
 export function isDerivedTask(task: Pick<Task, 'derive'>): boolean {
   return task.derive !== '';
@@ -240,6 +257,11 @@ export interface AttendanceEntry {
   readonly status: 'planned' | 'changed' | 'added' | 'absent' | 'guest';
   /** OJT・応援の別。guest のときだけ。 */
   readonly role: string;
+  /** 午前・午後がフリーか（勤務表の F か、いつもフリーの設定）。業務は割り振らない。 */
+  readonly freeAm?: boolean;
+  readonly freePm?: boolean;
+  /** 業務が無くてもフリーの欄に出さない人（設定）。 */
+  readonly hideFromFree?: boolean;
 }
 
 /** ある人のある日の在所。 */

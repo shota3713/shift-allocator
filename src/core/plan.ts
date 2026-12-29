@@ -14,7 +14,7 @@ import { maxMatching } from './feasibility';
 import { difficultyFromWeight, isDifficultyLevel, weightOf } from './difficulty';
 import { actualEntries, guestStaffId } from './roster';
 import { buildCapableMap } from './skills';
-import { PRESENCE, SHIFT_KIND, isDriveCode, readShiftCode, type Presence, type ShiftKind } from './shiftCode';
+import { PRESENCE, SHIFT_KIND, freeHalves, isDriveCode, readShiftCode, type Presence, type ShiftKind } from './shiftCode';
 import {
   SLOT,
   SLOT_ORDER,
@@ -252,6 +252,7 @@ export function buildPlan(db: Database, periodKey: string): Plan {
 
   const staffJob = new Map<string, string>();
   const staffNames = new Map<string, string>();
+  const staffById = new Map(db.staff.map((s) => [s.staffId, s]));
   for (const s of db.staff) {
     staffJob.set(s.staffId, s.job);
     staffNames.set(s.staffId, displayNameOf(s));
@@ -270,6 +271,12 @@ export function buildPlan(db: Database, periodKey: string): Plan {
   };
   for (const entry of actualEntries(db, periodKey, attending)) {
     const meaning = meaningFor(entry.code, known);
+    const person = staffById.get(entry.staffId);
+    // いつもフリーの設定。来ている半日だけをフリーにする（休みの半日はそのまま）。
+    const mode = person?.freeMode ?? '';
+    const forceAm = (mode === 'am' || mode === 'day') && meaning.am !== PRESENCE.OFF;
+    const forcePm = (mode === 'pm' || mode === 'day') && meaning.pm !== PRESENCE.OFF;
+    const codeFree = freeHalves(entry.code);
     const listed = attendance.get(entry.day) ?? [];
     listed.push({
       staffId: entry.staffId,
@@ -281,12 +288,15 @@ export function buildPlan(db: Database, periodKey: string): Plan {
       driver: DRIVER_JOB.test(staffJob.get(entry.staffId) ?? '') || isDriveCode(entry.code),
       status: entry.status,
       role: entry.role,
+      freeAm: codeFree.am || forceAm,
+      freePm: codeFree.pm || forcePm,
+      hideFromFree: person?.hideFromFree === true,
     });
     attendance.set(entry.day, listed);
     if (entry.status === 'absent') continue;
 
-    const am = meaning.am === PRESENCE.WORK;
-    const pm = meaning.pm === PRESENCE.WORK;
+    const am = meaning.am === PRESENCE.WORK && !forceAm;
+    const pm = meaning.pm === PRESENCE.WORK && !forcePm;
     if (!am && !pm) continue;
 
     const byDay = presence.get(entry.staffId) ?? new Map<number, DayPresence>();

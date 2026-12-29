@@ -322,7 +322,9 @@ function commit(
     return upsertShiftTypes(addStaff({ ...db, aliases }, additions), types);
   });
 
-  const review = buildImportReview(parsed, ctx.db);
+  const read = buildImportReview(parsed, ctx.db);
+  // PDFから年月が読めなければ、ホームで選んでいる月として扱う。
+  const review = read.periodKey ? read : { ...read, periodKey: ctx.state.period };
   ctx.setReview(review);
   ctx.go('review', { period: review.periodKey || ctx.state.period });
 }

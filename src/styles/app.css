@@ -101,6 +101,24 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .period__note { color: var(--ink-faint); font-size: var(--text-small); }
 
+/* 月の切り替え。前の月 | 月を選ぶ | 次の月 を1行に。 */
+.period-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--step-2);
+  margin-bottom: var(--step-3);
+}
+.period-switch__select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--step-1) var(--step-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  font-size: var(--text-body, 1rem);
+}
+
 .section-title {
   font-size: var(--text-micro);
   font-weight: 700;
@@ -593,3 +611,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* フリーの設定。チェックと文言を1行に。 */
+.free-listed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--step-1);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.free-listed input { width: 1.25rem; height: 1.25rem; }
+.row--free select {
+  min-height: 36px;
+  padding: var(--step-1) var(--step-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+.period-switch .btn { white-space: nowrap; flex: none; }
+.row--free { grid-template-columns: 1fr; gap: var(--step-2); }
+.row--free__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--step-2) var(--step-4); }

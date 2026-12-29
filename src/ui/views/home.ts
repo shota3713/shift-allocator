@@ -22,6 +22,52 @@ function periodLabel(period: string): string {
   return `${year}年${Number(month)}月`;
 }
 
+/** 'YYYY-MM' を月単位でずらす。 */
+export function shiftPeriod(period: string, delta: number): string {
+  const [year, month] = period.split('-').map(Number);
+  const date = new Date(year ?? 2000, (month ?? 1) - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 勤務表を取り込んである月（新しい順）。 */
+function periodsWithData(ctx: Ctx): string[] {
+  return [...new Set(ctx.db.confirmed.map((c) => c.period))].sort().reverse();
+}
+
+/**
+ * 月の切り替え。前の月・次の月へ1つずつ動けるほか、取り込んである月へ直接移れる。
+ * 来月の勤務表を先に作るときも、過去の月を直すときもここから。
+ */
+function renderPeriodSwitch(ctx: Ctx, period: string): HTMLElement {
+  const go = (next: string): void => ctx.go('home', { period: next, runId: null });
+  const known = periodsWithData(ctx);
+  const options = [...new Set([...known, period, shiftPeriod(period, 1)])].sort().reverse();
+  return el('div', { class: 'period-switch' },
+    el('button', {
+      class: 'btn btn--quiet btn--small',
+      type: 'button',
+      text: '‹ 前の月',
+      'aria-label': `${periodLabel(shiftPeriod(period, -1))}にする`,
+      onclick: () => go(shiftPeriod(period, -1)),
+    }),
+    el('select', {
+      class: 'period-switch__select',
+      'aria-label': '作業する月',
+      onchange: (event: Event) => go((event.currentTarget as HTMLSelectElement).value),
+    }, ...options.map((p) => el('option', {
+      value: p,
+      selected: p === period,
+      text: `${periodLabel(p)}${known.includes(p) ? '' : '（まだ無し）'}`,
+    }))),
+    el('button', {
+      class: 'btn btn--quiet btn--small',
+      type: 'button',
+      text: '次の月 ›',
+      'aria-label': `${periodLabel(shiftPeriod(period, 1))}にする`,
+      onclick: () => go(shiftPeriod(period, 1)),
+    }));
+}
+
 export function renderHome(root: HTMLElement, ctx: Ctx): void {
   const db = ctx.db;
   const period = ctx.state.period;
@@ -29,7 +75,8 @@ export function renderHome(root: HTMLElement, ctx: Ctx): void {
     db.confirmed.filter((c) => c.period === period).map((c) => c.day),
   ).size;
   const runs = db.runs.filter((r) => r.period === period);
-  const review = ctx.state.review;
+  // 読み取り中の勤務表は、その月を見ているときだけ出す。
+  const review = ctx.state.review?.periodKey === period ? ctx.state.review : null;
 
   const steps: StepSpec[] = [
     {
@@ -83,10 +130,13 @@ export function renderHome(root: HTMLElement, ctx: Ctx): void {
         text: db.staff.length > 0 ? `職員 ${db.staff.length}人` : 'はじめての取り込み',
       }),
     ),
+    renderPeriodSwitch(ctx, period),
     el('p', {
       class: 'card__body',
       style: 'margin-bottom:var(--step-5)',
-      text: '上から順にやれば終わります。',
+      text: confirmedDays > 0 || review
+        ? '上から順にやれば終わります。'
+        : `${periodLabel(period)}の勤務表PDFを読み込むと始められます。`,
     }),
     el('div', { class: 'steps' }, ...steps.map((step) => renderStep(step, ctx))),
   );
